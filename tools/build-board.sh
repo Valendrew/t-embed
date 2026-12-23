@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+if [ ! -e build/lvgl/CMakeLists.txt ]; then
+    git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git build/lvgl
+fi
+test "$(git -C build/lvgl describe --tags --exact-match)" = v9.3.0
+# Upgrade existing generated configurations as well as clean builds.
+if [[ -f firmware/build/sdkconfig ]]; then
+    sed -i -E "/^(# )?CONFIG_(PM_ENABLE|FREERTOS_USE_TICKLESS_IDLE|LV_USE_BIDI|LV_USE_ARABIC_PERSIAN_CHARS)(=| )/d" firmware/build/sdkconfig
+    printf "\nCONFIG_PM_ENABLE=y\nCONFIG_FREERTOS_USE_TICKLESS_IDLE=y\nCONFIG_LV_USE_BIDI=y\nCONFIG_LV_USE_ARABIC_PERSIAN_CHARS=y\n" >>firmware/build/sdkconfig
+fi
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e IDF_COMPONENT_MANAGER=0 -v "$PWD:/project" -w /project/firmware \
+    espressif/idf:v5.5.2 idf.py -D SDKCONFIG=/project/firmware/build/sdkconfig build

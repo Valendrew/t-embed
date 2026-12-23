@@ -1,0 +1,12 @@
+#ifndef LV_CONF_H
+#define LV_CONF_H
+#define LV_USE_BIDI 1
+#define LV_USE_ARABIC_PERSIAN_CHARS 1
+#define LV_COLOR_DEPTH 16
+#define LV_USE_TJPGD 1
+#define LV_USE_QRCODE 1
+#define LV_FONT_MONTSERRAT_18 1
+#define LV_FONT_MONTSERRAT_24 1
+#define LV_USE_DEMO_WIDGETS 0
+#define LV_BUILD_EXAMPLES 0
+#endif

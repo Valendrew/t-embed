@@ -1,0 +1,270 @@
+#include "driver/i2c_master.h"
+#include "driver/usb_serial_jtag.h"
+#include <ctime>
+#include <cstring>
+#include "network.hpp"
+#include "esp_pm.h"
+#include "esp_system.h"
+#include "screen.hpp"
+#include "driver/gpio.h"
+#include "driver/pulse_cnt.h"
+#include "driver/spi_master.h"
+#include "esp_lcd_panel_vendor.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_lcd_panel_io.h"
+#include "freertos/semphr.h"
+#include "lvgl.h"
+
+namespace {
+esp_lcd_panel_handle_t panel;
+esp_lcd_panel_io_handle_t handle;
+SemaphoreHandle_t flushed;
+DMA_ATTR uint16_t pixels[320 * 16];
+
+void output(gpio_num_t pin, int level) {
+    ESP_ERROR_CHECK(gpio_set_direction(pin, GPIO_MODE_OUTPUT));
+    ESP_ERROR_CHECK(gpio_set_level(pin, level));
+}
+
+void display() {
+    output(GPIO_NUM_15, 1);
+    output(GPIO_NUM_21, 0);
+    output(GPIO_NUM_12, 1);
+    output(GPIO_NUM_13, 1);
+    output(GPIO_NUM_44, 1);
+    spi_bus_config_t bus{};
+    bus.sclk_io_num = 11;
+    bus.mosi_io_num = 9;
+    bus.miso_io_num = 10;
+    bus.quadwp_io_num = bus.quadhd_io_num = -1;
+    bus.max_transfer_sz = sizeof pixels;
+    ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
+    flushed = xSemaphoreCreateBinary();
+    esp_lcd_panel_io_spi_config_t io{};
+    io.dc_gpio_num = 16;
+    io.cs_gpio_num = 41;
+    io.pclk_hz = 40000000;
+    io.lcd_cmd_bits = io.lcd_param_bits = 8;
+    io.trans_queue_depth = 2;
+    io.on_color_trans_done = [](esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void*) {
+        BaseType_t wake = pdFALSE;
+        xSemaphoreGiveFromISR(flushed, &wake);
+        return wake == pdTRUE;
+    };
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io, &handle));
+    esp_lcd_panel_dev_config_t cfg{};
+    cfg.reset_gpio_num = -1;
+    cfg.bits_per_pixel = 16;
+    cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(handle, &cfg, &panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, true));
+    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, true));
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, true, false));
+    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel, 0, 35));
+    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
+    lv_init();
+    lv_tick_set_cb([] { return uint32_t(millis_now()); });
+    auto lcd = lv_display_create(320, 170);
+    lv_display_set_buffers(lcd, pixels, nullptr, sizeof pixels, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(lcd, [](lv_display_t* d, const lv_area_t* a, uint8_t* buf) {
+        lv_draw_sw_rgb565_swap(buf, lv_area_get_size(a));
+        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, a->x1, a->y1, a->x2+1, a->y2+1, buf));
+        xSemaphoreTake(flushed, portMAX_DELAY);
+        lv_display_flush_ready(d);
+    });
+    output(GPIO_NUM_21, 1);
+}
+
+i2c_master_dev_handle_t gauge;
+void initGauge() {
+    i2c_master_bus_config_t bus{};
+    bus.i2c_port=I2C_NUM_0;
+    bus.sda_io_num=GPIO_NUM_8;
+    bus.scl_io_num=GPIO_NUM_18;
+    bus.clk_source=I2C_CLK_SRC_DEFAULT;
+    bus.glitch_ignore_cnt=7;
+    bus.flags.enable_internal_pullup=true;
+    i2c_master_bus_handle_t handle;
+    if (i2c_new_master_bus(&bus,&handle)!=ESP_OK) return;
+    i2c_device_config_t dev{};
+    dev.device_address=0x55;
+    dev.scl_speed_hz=100000;
+    i2c_master_bus_add_device(handle,&dev,&gauge);
+}
+// BQ27220 standard commands, little-endian words (TI SLUUBD4A, table 2-1).
+int gaugeWord(uint8_t reg,int maximum) {
+    uint8_t bytes[2]{};
+    if (!gauge || i2c_master_transmit_receive(gauge,&reg,1,bytes,2,30)!=ESP_OK) return -1;
+    int value=bytes[0] | (bytes[1]<<8);
+    return value<=maximum?value:-1;
+}
+int battery() { return gaugeWord(0x2c,100); }
+int batteryMillivolts() { return gaugeWord(0x08,6000); }
+
+struct Key {
+    gpio_num_t pin;
+    bool raw = false, down = false;
+    uint64_t changed = 0, pressed = 0;
+    int release(uint64_t now) {
+        bool level = !gpio_get_level(pin);
+        if (raw != level) { raw = level; changed = now; }
+        if (raw != down && now - changed >= dial::timing::debounce) {
+            down = raw;
+            if (down) pressed = now;
+            else return now - pressed >= dial::timing::hold ? 2 : 1;
+        }
+        return 0;
+    }
+};
+
+pcnt_unit_handle_t encoder;
+void initEncoder() {
+    pcnt_unit_config_t config{};
+    config.high_limit=30000;
+    config.low_limit=-30000;
+    config.flags.accum_count=true;
+    ESP_ERROR_CHECK(pcnt_new_unit(&config,&encoder));
+    ESP_ERROR_CHECK(pcnt_unit_add_watch_point(encoder,config.high_limit));
+    ESP_ERROR_CHECK(pcnt_unit_add_watch_point(encoder,config.low_limit));
+    pcnt_glitch_filter_config_t filter{};
+    filter.max_glitch_ns=1000;
+    ESP_ERROR_CHECK(pcnt_unit_set_glitch_filter(encoder,&filter));
+    // Clockwise on the CC1101 is the reverse of the original GPIO table.
+    for (int edge : {4,5}) {
+        pcnt_chan_config_t pins{};
+        pins.edge_gpio_num=edge;
+        pins.level_gpio_num=9-edge;
+        pcnt_channel_handle_t channel;
+        ESP_ERROR_CHECK(pcnt_new_channel(encoder,&pins,&channel));
+        auto inc=PCNT_CHANNEL_EDGE_ACTION_INCREASE, dec=PCNT_CHANNEL_EDGE_ACTION_DECREASE;
+        ESP_ERROR_CHECK(pcnt_channel_set_edge_action(channel,edge==4?inc:dec,edge==4?dec:inc));
+        ESP_ERROR_CHECK(pcnt_channel_set_level_action(channel,PCNT_CHANNEL_LEVEL_ACTION_INVERSE,
+                                                       PCNT_CHANNEL_LEVEL_ACTION_KEEP));
+    }
+    ESP_ERROR_CHECK(pcnt_unit_enable(encoder));
+    ESP_ERROR_CHECK(pcnt_unit_clear_count(encoder));
+    ESP_ERROR_CHECK(pcnt_unit_start(encoder));
+}
+int rotation() {
+    static int consumed=0;
+    int count=0;
+    ESP_ERROR_CHECK(pcnt_unit_get_count(encoder,&count));
+    int steps=(count-consumed)/4;
+    consumed+=4*steps;
+    return steps;
+}
+}
+
+extern "C" void app_main() {
+    traceEvent("boot",esp_reset_reason());
+    esp_pm_config_t pm{};
+    pm.max_freq_mhz=CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+    pm.min_freq_mhz=80;
+    pm.light_sleep_enable=true;
+    ESP_ERROR_CHECK(esp_pm_configure(&pm));
+    display();
+    for (auto pin : {GPIO_NUM_0, GPIO_NUM_4, GPIO_NUM_5, GPIO_NUM_6}) {
+        ESP_ERROR_CHECK(gpio_set_direction(pin, GPIO_MODE_INPUT));
+        ESP_ERROR_CHECK(gpio_set_pull_mode(pin, GPIO_PULLUP_ONLY));
+    }
+    initEncoder();
+    initGauge();
+    images=xQueueCreate(3,sizeof(dial::Row*));
+    imagesFailed=xQueueCreate(1,sizeof(std::string*));
+    covers=xQueueCreate(1,sizeof(dial::Cover*));
+    requests=xQueueCreate(1,sizeof(dial::Job*));
+    updates=xQueueCreate(1,sizeof(dial::Player*));
+    listings=xQueueCreate(1,sizeof(dial::Listing*));
+    metadataRequests=xQueueCreate(1,sizeof(dial::Row*));
+    metadataResults=xQueueCreate(1,sizeof(dial::Row*));
+    bool fetching=false;
+    dial::App app;
+    Key knob{GPIO_NUM_0}, button{GPIO_NUM_6};
+    setenv("TZ","CET-1CEST,M3.5.0,M10.5.0/3",1);
+    tzset();
+    xTaskCreate(network,"spotify",20480,nullptr,4,nullptr);
+    uint64_t redraw=0, gaugeAt=0, lastInput=millis_now();
+    while (true) {
+        auto now=millis_now();
+        dial::Player* player;
+        if (xQueueReceive(updates,&player,0)) {
+            app.update(std::move(*player)); delete player;
+            redraw=0;
+        }
+        dial::Cover* cover;
+        if (xQueueReceive(covers,&cover,0)) {
+            if (cover->url==app.player.image) { app.cover.reset(cover); redraw=0; }
+            else delete cover;
+        }
+        dial::Listing* list;
+        if (xQueueReceive(listings,&list,0)) {
+            app.result(std::move(*list),now); delete list;
+            redraw=0;
+        }
+        dial::Row* metadata=nullptr;
+        if (xQueueReceive(metadataResults,&metadata,0)) {
+            app.metadata(*metadata); delete metadata; fetching=false; redraw=0;
+        }
+        int turn=rotation(), click=knob.release(now), press=button.release(now);
+        if (turn || click || press) {
+            lastInput=now;
+            if (turn) app.turn(turn,now);
+            if (click) app.knob(click==2,now);
+            if (press) app.button(press==2,now);
+            redraw=0;
+        }
+        artworkView=app.artworkView;
+        if (usb_serial_jtag_is_connected()) { lastInput=now; app.asleep=false; }
+        if (app.timeoutSeconds() && now-lastInput>=1000ULL*app.timeoutSeconds()) app.asleep=true;
+        if (sleeping.exchange(app.asleep)!=app.asleep) {
+            traceEvent(app.asleep?"sleep":"wake",battery());
+            if (app.asleep) {
+                output(GPIO_NUM_21,0);
+                ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel,false));
+                ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(handle,0x10,nullptr,0)); // ST7789 SLPIN
+            } else {
+                ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(handle,0x11,nullptr,0)); // SLPOUT
+                vTaskDelay(pdMS_TO_TICKS(120));
+                ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel,true));
+                lv_obj_invalidate(lv_screen_active());
+                output(GPIO_NUM_21,1);
+            }
+            redraw=0;
+        }
+        auto before=app.expired;
+        app.tick(now);
+        if (before!=app.expired) traceEvent("expired",app.expired-before);
+        if (!fetching && !app.asleep && app.jobs.empty()) {
+            if (auto row=app.visibleMetadata()) {
+                auto copy=new dial::Row(*row);
+                if (xQueueSend(metadataRequests,&copy,0)) { fetching=true; row->fetched=true; }
+                else delete copy;
+            }
+        }
+        if (!app.jobs.empty() && readyForJob.exchange(false)) {
+            auto job=new dial::Job(std::move(app.jobs.front())); app.jobs.pop_front();
+            if (!xQueueSend(requests,&job,0)) delete job;
+        }
+        jobsWaiting=!app.jobs.empty();
+        if (!app.asleep && now>=redraw) {
+            if (now>=gaugeAt) {
+                app.battery=battery();
+                traceEvent("battery",app.battery,batteryMillivolts());
+                gaugeAt=now+30000;
+            }
+            auto epoch=time(nullptr);
+            if (epoch>1700000000) {
+                struct tm local{};
+                localtime_r(&epoch,&local);
+                char buf[12]; strftime(buf,sizeof buf,"%H:%M",&local);
+                app.clock=buf;
+            }
+            draw(app,now);
+            redraw=now+200;
+        }
+        if (!app.asleep) lv_timer_handler();
+        vTaskDelay(pdMS_TO_TICKS(app.asleep?20:2));
+    }
+}

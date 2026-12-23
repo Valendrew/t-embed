@@ -1,0 +1,22 @@
+# Logins, tokens and Wi-Fi details
+.env
+.env.*
+*.env
+*token*.json
+*credential*
+*secret*
+*.pem
+*.key
+wifi*.json
+.claude/settings.local.json
+
+# Logs and generated files
+*.log
+*.jsonl
+__pycache__/
+*.pyc
+build/
+.pio/
+
+firmware/sdkconfig*
+!firmware/sdkconfig.defaults

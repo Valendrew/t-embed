@@ -1,0 +1,58 @@
+import importlib.util
+import io
+from contextlib import redirect_stdout
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+
+class Diagnostics(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location(
+            "board_serial", Path(__file__).resolve().parents[1] / "tools/board_serial.py")
+        bridge = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"serial": Mock()}):
+            spec.loader.exec_module(bridge)
+        self.bridge = bridge
+
+    def test_log_reader(self):
+        port = Mock()
+        port.readline.side_effect = [
+            b"REMOTE Idle\n", b"LOG malformed\n", b"LOG 123 wifi-down 201 0 456\n",
+            b"LOG 567 devices -1 5500 789\n", b"LOG END\n"]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.bridge.logs(port)
+        port.write.assert_called_once_with(b"\nLOG\n")
+        self.assertEqual(output.getvalue().splitlines()[1:],
+                         ["123 wifi-down 201 0 456", "567 devices -1 5500 789"])
+
+    def test_full_log_with_backpressure(self):
+        port = Mock()
+        clock = [0.0]
+        lines = iter([f"LOG {i} poll 200 50 4000".encode() for i in range(768)] + [b"LOG END"])
+
+        def read():
+            clock[0] += 0.05  # Complete export takes over 38 seconds.
+            return next(lines)
+
+        port.readline.side_effect = read
+        with patch.object(self.bridge.time, "monotonic", lambda: clock[0]), redirect_stdout(io.StringIO()) as out:
+            self.bridge.logs(port)
+        self.assertEqual(len(out.getvalue().splitlines()), 769)
+
+    def test_stalled_and_endless_log(self):
+        for progress, limit in [(False, 5), (True, 90)]:
+            port = Mock()
+            clock = [0]
+
+            def read():
+                clock[0] += 1
+                return b"LOG 1 poll 200 50 4000" if progress or clock[0] == 1 else b""
+
+            port.readline.side_effect = read
+            with patch.object(self.bridge.time, "monotonic", lambda: clock[0]), redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(SystemExit, "Incomplete USB log"):
+                    self.bridge.logs(port)
+            self.assertLessEqual(clock[0], limit+1)
