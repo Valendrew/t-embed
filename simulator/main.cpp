@@ -6,6 +6,34 @@
 #include <lvgl.h>
 #include <cstdio>
 
+LV_FONT_DECLARE(dial_13)
+LV_FONT_DECLARE(dial_19)
+LV_FONT_DECLARE(dial_27)
+
+static bool checkLabels(dial::App app, uint64_t now) {
+    for (auto font : {&dial_13,&dial_19,&dial_27}) {
+        for (char32_t c : U"ཚེ◑कᯥམ❢꩜ᦄજ‡༦≼≽༅𑿗◈𑿠ಌ𓁹᯼") {
+            if (!c) break;
+            lv_font_glyph_dsc_t glyph{};
+            if (!lv_font_get_glyph_dsc(font,&glyph,c,0) || glyph.is_placeholder || !glyph.box_w) {
+                std::fprintf(stderr,"Missing U+%04X at height %d\n",unsigned(c),font->line_height);
+                return false;
+            }
+        }
+    }
+    app.player.title="A long title with enough text to exceed the default ten second loop";
+    draw(app,now);
+    lv_obj_update_layout(lv_screen_active());
+    auto screen=lv_screen_active();
+    for (uint32_t i=0;i<lv_obj_get_child_count(screen);++i) {
+        auto obj=lv_obj_get_child(screen,i);
+        if (!lv_obj_check_type(obj,&lv_label_class) || lv_label_get_text(obj)!=app.player.title) continue;
+        auto anim=lv_anim_get(obj,nullptr);
+        return anim && anim->duration>10000 && anim->duration==33*std::abs(anim->end_value-anim->start_value);
+    }
+    return false;
+}
+
 static uint16_t pixels[320*170];
 static SDL_Surface* surface;
 static SDL_Window* window;
@@ -61,6 +89,7 @@ int main(int argc, char** argv) {
         lv_timer_handler();
         if (smoke) {
             lv_refr_now(display);
+            if (!checkLabels(remote,now)) return 4;
             if (argc>2) {
                 auto save=[&](const char* name) {
                     draw(remote,now);
@@ -68,6 +97,12 @@ int main(int argc, char** argv) {
                     SDL_SaveBMP(surface,(std::string(argv[2])+"/"+name+".bmp").c_str());
                 };
                 save("player");
+                auto originalTitle=remote.player.title;
+                remote.player.title="ཚེ ◑ क ᯥ མ ❢ ꩜ ᦄ જ ‡";
+                save("glyphs");
+                remote.player.title="༦ ≼≽ ༅ 𑿗 ◈ 𑿠 ಌ 𓁹 ᯼";
+                save("symbols");
+                remote.player.title=originalTitle;
                 remote.player.playing=false; save("paused");
                 remote.player.playing=true;
                 if (argc>3) {

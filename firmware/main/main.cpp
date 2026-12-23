@@ -19,7 +19,8 @@ namespace {
 esp_lcd_panel_handle_t panel;
 esp_lcd_panel_io_handle_t handle;
 SemaphoreHandle_t flushed;
-DMA_ATTR uint16_t pixels[320 * 16];
+// Keep a 33-pixel title in one SPI transfer when LVGL invalidates its row.
+DMA_ATTR uint16_t pixels[320 * 34];
 
 void output(gpio_num_t pin, int level) {
     ESP_ERROR_CHECK(gpio_set_direction(pin, GPIO_MODE_OUTPUT));

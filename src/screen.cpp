@@ -43,6 +43,13 @@ std::unordered_map<lv_obj_t*,string> logicalText;
 void put(lv_obj_t* o,const string& value) {
     auto it=logicalText.find(o);
     if (it!=logicalText.end() && it->second==value) return;
+    // LVGL's default speed has a 10 s ceiling, so long titles race past.
+    // Use a literal duration for the full loop, including the wrap gap.
+    // Set it for list rows too, before they switch from dots to scrolling.
+    const auto* font=lv_obj_get_style_text_font(o,0);
+    int width=lv_text_get_width(value.c_str(),value.size(),font,0);
+    int gap=lv_font_get_glyph_width(font,' ',' ')*LV_LABEL_WAIT_CHAR_COUNT;
+    lv_obj_set_style_anim_duration(o,(width+gap)*33,0);
     logicalText[o]=value;
     lv_label_set_text(o,value.c_str());
 }

@@ -78,7 +78,7 @@ For Spotify API calls, the event before the request result shows the connection 
 
 ## Source
 
-The shared controls and UI live in [src](src). Board drivers, Spotify requests and diagnostics live in [firmware/main](firmware/main). Generated fonts include [Liberation](src/fonts/LICENSE) and [DejaVu](src/fonts/LICENSE-DejaVu) license notices.
+The shared controls and UI live in [src](src). Board drivers, Spotify requests and diagnostics live in [firmware/main](firmware/main). Generated fonts include [Liberation](src/fonts/LICENSE), [DejaVu](src/fonts/LICENSE-DejaVu) and [Noto](src/fonts/LICENSE-Noto) license notices.
 
 ## License
 
