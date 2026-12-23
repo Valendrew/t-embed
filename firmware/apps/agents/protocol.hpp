@@ -21,9 +21,11 @@ inline bool cloudHost(const std::string& host) {
 }
 
 // Accept only the flat, bounded Worker response. Limit nesting before recursive parsing.
-inline Snapshot parse(const std::string& body,uint64_t now) {
+constexpr size_t snapshotLimit=6144;
+using Decode=bool (*)(Session&,const std::string&,const std::string&);
+inline Snapshot parse(const std::string& body,uint64_t now,Decode decode=nullptr) {
     Snapshot invalid{Feed::Invalid,{},0};
-    if (body.size()>2048 || body.find_first_of("\\")!=std::string::npos ||
+    if (body.size()>snapshotLimit || body.find_first_of("\\")!=std::string::npos ||
         body.find('\0')!=std::string::npos || std::count(body.begin(),body.end(),'{')>17 ||
         std::count(body.begin(),body.end(),'[')>1) return invalid;
     Json doc(cJSON_ParseWithOpts(body.c_str(),nullptr,true),cJSON_Delete);
@@ -46,6 +48,8 @@ inline Snapshot parse(const std::string& body,uint64_t now) {
         else if (value=="disconnected") state=State::Disconnected;
         else return invalid;
         result.rows.push_back({id,agent=="claude",state});
+        if (decode && !decode(result.rows.back(),text(item,"box"),id+":"+agent+":"+value))
+            return invalid;
     }
     return result;
 }

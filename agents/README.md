@@ -38,11 +38,11 @@ For a temporary test session, use a command hook running the absolute paths for
 `node hook.mjs codex SOCKET` or `node hook.mjs claude SOCKET`. Quote each path.
 The hook reads native JSON on stdin. Register UserPromptSubmit, PreToolUse,
 PostToolUse, PermissionRequest, Stop, Interrupt, SessionEnd, SubagentStart and
-SubagentStop. Claude also supports Notification, Elicitation, PostToolUseFailure
+SubagentStop. For Claude also register SessionStart for the model, plus Notification, Elicitation, PostToolUseFailure
 and StopFailure. Review Codex hooks with `/hooks` before use. Remove temporary
 entries after testing because the socket changes on restart.
 
-Only lifecycle fields are forwarded over the private local socket. Native hook stdin
+The private socket carries lifecycle fields and short display metadata. Native hook stdin
 may contain private data. Never log it. The hook returns no decisions. No transcripts
 are opened. The companion assigns random aliases that last until a session expires
 or the process restarts. A finished turn remains visible for 60 seconds even if
@@ -50,10 +50,29 @@ the CLI closes immediately. Activity expires after 10 minutes without an event,
 and attention and subagent leases last 30 minutes. Silence can mean a long-running
 tool. Only explicit events signal attention.
 
+## Session labels
+
+The cloud companion reads Codex names from the local session_index.jsonl in CODEX_HOME
+(default ~/.codex). It checks for changes on each publish, including heartbeats.
+Claude Code supplies custom titles through session_title on supported hooks. Use
+/rename or --name if a generated title is unavailable. Unnamed sessions get a
+number for the life of the companion. Neither prompts nor transcript files are
+used to infer titles. The project is the nearest Git root folder or a working
+folder when available. Model information depends on the client and hook.
+Elapsed time measures activity since the first observed event, including waits.
+
+The list shows three sessions at a time. A selected long title scrolls.
+Details show the project, title, status, elapsed minutes and optional model.
+The local preview keeps anonymous rows.
+
 ## Relay contract
 
 - One writer can PUT /v1/state/agents with a millisecond send time and up to 16
-  sessions, ordered by attention first. Each row has only id, agent and state.
+  sessions, ordered by attention first. Each row has id, agent and state.
+  Cloud rows also carry an authenticated, encrypted box. The companion uses
+  AES-256-GCM with a random 12-byte nonce per row and a 16-byte tag, binding
+  the public fields as associated data. Title, project and model are capped at
+  96, 40 and 32 UTF-8 bytes. The entire snapshot is limited to 6 KiB.
 - A separate reader can GET /v1/state. Check the source status before displaying
   rows. Unknown means no snapshot yet. Stale means 90 seconds since server receipt.
   An unreachable relay is a separate client error. None of these proves shutdown.
@@ -82,8 +101,13 @@ node agents/cloud.mjs init DATABASE_UUID
 wrangler d1 execute t-embed-agents --config private/c4/wrangler.json --remote --file agents/schema.sql --yes
 wrangler deploy --config private/c4/wrangler.json --secrets-file private/c4/secrets.json
 node agents/cloud.mjs bind t-embed-agents.YOUR-SUBDOMAIN.workers.dev
+node agents/cloud.mjs keygen
 node agents/cloud.mjs start
 ```
+
+Run keygen only once. To upgrade an existing installation, retain its database,
+roles and config. Update the Worker and firmware, run keygen, restart the updated
+companion and pair over USB again. Keep display.json off Cloudflare.
 
 With the companion running, connect the configured board over USB and run
 `node agents/cloud.mjs pair` in a second terminal. The board saves the reader
@@ -95,10 +119,11 @@ Stop the companion with Ctrl-C. The last snapshot becomes stale after 90 seconds
   are disabled. The provider can still see connection metadata and aliases.
   Authenticated reads and writes have separate limits of 120 requests per minute
   per Cloudflare location. These limits protect D1, not the Worker request quota.
-- Keep `private/c4` private. The companion reads only `writer.json`. The pairing
-  command sends only the hostname and read token to the board. The token is in
-  unencrypted NVS, separate from Spotify and Wi-Fi. Treat physical access as
-  access to the reader. Rotate READER on Cloudflare if the board is lost.
+- Keep `private/c4` private. The companion reads writer.json and display.json.
+  USB pairing sends the hostname, read token and display key to the board.
+  Both secrets are in unencrypted NVS, separate from Spotify and Wi-Fi.
+  A lost board requires rotating READER on Cloudflare and replacing the
+  display key locally before restarting the companion.
   Update the local secret and reader files before pairing a replacement.
 - `node agents/cloud.mjs forget` removes the saved reader over USB. It does
   not revoke the server token. The LAN preview temporarily overrides a saved

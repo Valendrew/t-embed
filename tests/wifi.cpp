@@ -19,7 +19,7 @@ int main() {
         assert(data.rows[1].claude && data.rows[1].state==State::Attention);
         assert(read(first+","+first).feed==Feed::Invalid);
         assert(read("{}").feed==Feed::Invalid);
-        assert(read(std::string(2048,' ')).feed==Feed::Invalid);
+        assert(read(std::string(snapshotLimit,' ')).feed==Feed::Invalid);
         assert(parse(R"({"status":"online","sessions":[]})",0).feed==Feed::Invalid);
         assert(parse(R"({"status":"online","ageMs":90000,"sessions":[]})",0).feed==Feed::Stale);
         assert(parse(R"({"status":"unknown","sessions":[]})",0).feed==Feed::Unknown);

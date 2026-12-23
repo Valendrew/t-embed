@@ -1,8 +1,9 @@
 // Adapted from Agent Buddy's Claude and Codex adapters. Never forward raw hook JSON.
+import {project} from './metadata.mjs';
 import {connect} from 'node:net';
 
 const events = {
-  UserPromptSubmit: 'userPromptSubmitted', PreToolUse: 'preToolUse',
+  SessionStart: 'sessionStart', UserPromptSubmit: 'userPromptSubmitted', PreToolUse: 'preToolUse',
   PostToolUse: 'postToolUse', PostToolUseFailure: 'postToolUseFailure',
   PermissionRequest: 'notification', Elicitation: 'notification',
   Stop: 'agentStop', StopFailure: 'errorOccurred', Interrupt: 'sessionEnd',
@@ -29,6 +30,12 @@ export function normalize(agent, data) {
     }
   }
   if (name === 'Stop' && agent === 'codex') payload.clearAttention = true;
+  if (event && !payload.parentSessionId && !name.startsWith('Subagent')) {
+    if (data.cwd) payload.project = project(data.cwd);
+    if (typeof data.model === 'string') payload.model = data.model.slice(0,80);
+    if (agent === 'claude' && typeof data.session_title === 'string')
+      payload.title = data.session_title.slice(0,160);
+  }
   if (event) return {event, payload};
 }
 

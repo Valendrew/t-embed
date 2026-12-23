@@ -1,3 +1,4 @@
+import {seal} from './metadata.mjs';
 import {createServer} from 'node:net';
 import {request} from 'node:https';
 import {StateCoordinator} from './buddy/events.js';
@@ -19,7 +20,7 @@ export function exchange(origin, ca, token, body) {
   });
 }
 
-export async function companion(path, publish) {
+export async function companion(path, publish, displayKey) {
   const coordinator = new StateCoordinator();
   const server = createServer(socket => {
     socket.setTimeout(1000, () => socket.destroy());
@@ -42,12 +43,13 @@ export async function companion(path, publish) {
   async function tick() {
     const now = Date.now();
     if (busy || now < retryAt) return;
-    const sessions = coordinator.rows(now);
+    const sessions = coordinator.rows(now, !!displayKey);
     const key = JSON.stringify(sessions);
     if (key === last && now - success < 30_000) return;
     busy = true;
     try {
-      const result = await publish({sent: now, sessions});
+      const result = await publish({sent: now, sessions: displayKey
+        ? sessions.map(({details,...row}) => seal(displayKey,row,details,now)) : sessions});
       if (result.status !== 204) throw Error();
       last = key;
       success = now;

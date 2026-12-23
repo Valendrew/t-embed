@@ -12,6 +12,8 @@ struct Session {
     std::string id;
     bool claude;
     State state;
+    std::string title{}, project{}, model{};
+    int minutes=-1;
     const char* name() const { return claude?"Claude":"Codex"; }
 };
 struct Snapshot {

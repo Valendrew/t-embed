@@ -4,7 +4,9 @@ const reply = (status, data) => new Response(data && JSON.stringify(data), {
 });
 
 function valid(row) {
-  return row && Object.keys(row).sort().join() === 'agent,id,state'
+  return row && (Object.keys(row).sort().join() === 'agent,id,state' ||
+      (Object.keys(row).sort().join() === 'agent,box,id,state' && typeof row.box === 'string'
+       && row.box.length <= 280 && row.box.length % 4 === 0 && /^[A-Za-z0-9+/]{40,280}={0,2}$/.test(row.box)))
     && typeof row.id === 'string' && /^[a-f0-9]{16}$/.test(row.id)
     && ['codex', 'claude'].includes(row.agent)
     && ['working', 'attention', 'finished', 'disconnected'].includes(row.state);
@@ -40,7 +42,7 @@ export default {
 
     if (request.headers.get('content-type') !== 'application/json') return reply(415);
     const length = Number(request.headers.get('content-length'));
-    if (!length || length > 2048 || request.headers.has('content-encoding')) return reply(413);
+    if (!length || length > 6144 || request.headers.has('content-encoding')) return reply(413);
     const body = await request.json().catch(() => null);
     if (!body || Object.keys(body).sort().join() !== 'sent,sessions'
         || !Number.isSafeInteger(body.sent) || Math.abs(now - body.sent) > 30_000

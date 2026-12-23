@@ -5,6 +5,8 @@
 #include "esp_crt_bundle.h"
 #include "lwip/inet.h"
 #include <mutex>
+#include "mbedtls/base64.h"
+#include "mbedtls/gcm.h"
 
 namespace dial::agents {
 namespace {
@@ -36,10 +38,40 @@ struct Reply { std::string body; bool overflow=false; };
 Reply reply;
 esp_err_t onEvent(esp_http_client_event_t* event) {
     if (event->event_id==HTTP_EVENT_ON_DATA) {
-        if (reply.body.size()+event->data_len>2048) reply.overflow=true;
+        if (reply.body.size()+event->data_len>snapshotLimit) reply.overflow=true;
         else reply.body.append(static_cast<char*>(event->data),event->data_len);
     }
     return ESP_OK;
+}
+
+std::string displayKey;
+bool decrypt(Session& row,const std::string& box,const std::string& aad) {
+    unsigned char packet[210],plain[183],key[32];
+    size_t size=0;
+    if (box.size()>280 || mbedtls_base64_decode(packet,sizeof(packet),&size,
+        reinterpret_cast<const unsigned char*>(box.data()),box.size()) || size<32) return false;
+    for (size_t i=0;i<sizeof(key);++i)
+        key[i]=strtoul(displayKey.substr(i*2,2).c_str(),nullptr,16);
+    mbedtls_gcm_context ctx;
+    mbedtls_gcm_init(&ctx);
+    size_t length=size-28;
+    bool ok=mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,key,256)==0 &&
+        mbedtls_gcm_auth_decrypt(&ctx,length,packet,12,
+            reinterpret_cast<const unsigned char*>(aad.data()),aad.size(),
+            packet+size-16,16,packet+12,plain)==0;
+    mbedtls_gcm_free(&ctx);
+    if (!ok) return false;
+    std::string fields(reinterpret_cast<char*>(plain),length);
+    for (auto dest:{&row.title,&row.project,&row.model}) {
+        auto end=fields.find('\n');
+        if (end==std::string::npos) return false;
+        *dest=fields.substr(0,end);
+        fields.erase(0,end+1);
+    }
+    if (fields.empty() || fields.size()>9 || fields.find_first_not_of("0123456789")!=std::string::npos)
+        return false;
+    row.minutes=atoi(fields.c_str())/60;
+    return true;
 }
 
 Snapshot fetch() {
@@ -60,7 +92,7 @@ Snapshot fetch() {
     auto status=esp_http_client_get_status_code(client);
     if (status==401 || status==403) failure.feed=Feed::Denied;
     if (status!=200 || reply.overflow) return failure;
-    return parse(reply.body,millis_now());
+    return parse(reply.body,millis_now(),displayKey.empty()?nullptr:decrypt);
 }
 }
 
@@ -79,9 +111,12 @@ static bool configure(const std::string& packet,bool saved) {
     Json config(cJSON_ParseWithOpts(packet.c_str(),nullptr,true),cJSON_Delete);
     auto host=text(config.get(),"host"), key=text(config.get(),"reader"), cert=text(config.get(),"cert");
     if (!hexId(key,64)) return false;
+    auto display=text(config.get(),"display");
     bool cloud=cloudHost(host);
     if (cloud) {
-        if (packet.size()>=storedSize || cJSON_GetArraySize(config.get())!=2) return false;
+        if (!cert.empty() || packet.size()>=storedSize) return false;
+        if (field(config.get(),"display") ? (!hexId(display,64) || cJSON_GetArraySize(config.get())!=3)
+                                          : cJSON_GetArraySize(config.get())!=2) return false;
     } else {
         in_addr addr{};
         if (saved || inet_pton(AF_INET,host.c_str(),&addr)!=1 ||
@@ -92,6 +127,7 @@ static bool configure(const std::string& packet,bool saved) {
     closeClient();
     endpoint="https://"+host+(cloud?"/v1/state":":8443/v1/state");
     authorization="Bearer "+key;
+    displayKey=cloud?display:"";
     certificate=cert;
     candidate=cloud && !saved?packet:"";
     probe=!saved;
@@ -103,6 +139,7 @@ static bool configure(const std::string& packet,bool saved) {
 void restore(nvs_handle_t store) {
     storage=store;
     closeClient();
+    displayKey.clear();
     endpoint.clear(); certificate.clear(); authorization.clear(); candidate.clear();
     probe=false;
     char packet[storedSize];

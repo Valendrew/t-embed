@@ -36,7 +36,7 @@ export async function local(limit = 120) {
     await db.prepare(readFileSync('schema.sql','utf8')).run();
     const send = (token, body) => exchange(origin, ca, token, body);
     const read = async () => JSON.parse((await send(reader)).text);
-    const start = async () => { stop = await companion(socket, body => send(writer, body)); };
+    const start = async key => { stop = await companion(socket, body => send(writer, body), key); };
     return {start, close, read, send, reader, writer, db, socket, dir, origin};
   } catch (error) {
     await close();

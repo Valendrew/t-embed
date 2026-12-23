@@ -44,7 +44,7 @@ test('local HTTPS and D1 enforce role, schema, freshness and replay checks', asy
     assert.equal((await send(writer,{...body,sessions})).status,400);
   }
   assert.equal((await send(writer,{...body,sent:1})).status,400);
-  assert.equal((await send(writer,{...body,padding:'x'.repeat(2100)})).status,413);
+  assert.equal((await send(writer,{...body,padding:'x'.repeat(6200)})).status,413);
   assert.equal((await send(writer,body)).status,204);
   await wait(250);
   assert.equal((await send(writer,body)).status,409);
@@ -134,7 +134,7 @@ test('cloud provisioning keeps roles separate and never overwrites keys', async 
   const root = mkdtempSync(join(tmpdir(),'relay-'));
   t.after(() => rmSync(root,{recursive:true,force:true}));
   mkdirSync(join(root,'agents','buddy'),{recursive:true});
-  for (const name of ['cloud.mjs','companion.mjs','buddy/events.js','wrangler.example.json'])
+  for (const name of ['cloud.mjs','metadata.mjs','companion.mjs','buddy/events.js','wrangler.example.json'])
     copyFileSync(name,join(root,'agents',name));
   const run = (...args) => execFileSync(process.execPath,['agents/cloud.mjs',...args],{cwd:root,stdio:'pipe'});
   const init = () => run('init','00000000-0000-0000-0000-000000000001');
@@ -149,7 +149,65 @@ test('cloud provisioning keeps roles separate and never overwrites keys', async 
     return JSON.parse(readFileSync(file,'utf8'));
   }
   const {READER,WRITER} = config('secrets');
-  assert.notEqual(READER,WRITER);
+  run('keygen');
+  assert.throws(()=>run('keygen'));
+  assert.equal(new Set([READER,WRITER,config('display').key]).size,3);
   assert.deepEqual(config('reader'),{host,reader:READER});
   assert.deepEqual(config('writer'),{host,writer:WRITER});
+});
+
+import {createDecipheriv, randomBytes} from 'node:crypto';
+import {writeFileSync, mkdirSync} from 'node:fs';
+import {codexTitle, seal} from './metadata.mjs';
+
+function openBox(key,{agent,id,state,box}) {
+  const b = Buffer.from(box,'base64');
+  const d = createDecipheriv('aes-256-gcm',key,b.subarray(0,12));
+  d.setAAD(Buffer.from([id,agent,state].join(':')));
+  d.setAuthTag(b.subarray(-16));
+  return Buffer.concat([d.update(b.subarray(12,-16)),d.final()]).toString().split('\n');
+}
+
+test('encrypted metadata survives hooks and D1, never forwards raw titles or paths', async t => {
+  const app = await local();
+  t.after(app.close);
+  const key = randomBytes(32);
+  await app.start(key);
+  mkdirSync(app.dir+'/sample/.git',{recursive:true});
+  const hook = data => execFileSync(process.execPath,['hook.mjs','claude',app.socket],{
+    input:JSON.stringify({session_id:'private-id',cwd:app.dir+'/sample',prompt:'canary',...data})});
+  hook({hook_event_name:'SessionStart',model:'test-model'});
+  hook({hook_event_name:'UserPromptSubmit',session_title:'Custom\ntitle'});
+  for (let i=0;i<30;i++) {
+    await wait(100);
+    const data = await app.read();
+    if (!data.sessions.length) continue;
+    assert.doesNotMatch(JSON.stringify(data), /Custom|canary|private-id|test-model|sample/);
+    const row = data.sessions[0];
+    assert.deepEqual(openBox(key,row).slice(0,3),['Custom title','sample','test-model']);
+    assert.throws(()=>openBox(key,{...row,state:'finished'}));
+    assert.throws(()=>openBox(randomBytes(32),row));
+    return;
+  }
+  assert.fail('No encrypted row');
+});
+
+test('title index, fallback, byte limits and 16 full encrypted rows', async t => {
+  const app = await local();
+  t.after(app.close);
+  writeFileSync(app.dir+'/session_index.jsonl','{"id":"a","thread_name":"Old"}\n{"id":"a","thread_name":"New"}\n{');
+  assert.equal(codexTitle('a',app.dir),'New');
+  assert.equal(codexTitle('b',app.dir),undefined);
+  const key = randomBytes(32);
+  const row = {id:'a'.repeat(16),agent:'claude',state:'disconnected'};
+  const details = {number:3,started:0,sessionId:'claude:a'};
+  assert.deepEqual(openBox(key,seal(key,row,details,61000)),['Claude 3','','','61']);
+  const sessions = Array.from({length:16},(_,i)=>seal(key,{...row,id:i.toString(16).repeat(16)},
+    {...details,title:'é'.repeat(110),project:'p'.repeat(50),model:'m'.repeat(45)},999999999000));
+  assert.equal((await app.send(app.writer,{sent:Date.now(),sessions})).status,204);
+  const data = await app.read();
+  assert.ok(Buffer.byteLength(JSON.stringify(data))<=6144);
+  assert.equal(openBox(key,data.sessions[0])[0],'é'.repeat(48));
+  for (const extra of [{title:'private'},{box:'not a box'},{box:'a'.repeat(284)}])
+    assert.equal((await app.send(app.writer,{sent:Date.now(),sessions:[{...row,...extra}]})).status,400);
 });

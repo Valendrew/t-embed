@@ -8,7 +8,7 @@ void drawAgents(const Shell& shell,const string& status,uint64_t now,bool change
     auto view=live?m.view:View::Face;
     static View previous=View::Face;
     static lv_obj_t *info,*head,*focus,*foot,*hint,*title,*sub,*led,*mouth;
-    static lv_obj_t *eyes[2],*names[3],*states[3],*ids[3],*dots[3];
+    static lv_obj_t *eyes[2],*names[3],*states[3],*projects[3],*context,*dots[3];
     if (changed || previous!=view) {
         previous=view;
         logicalText.clear();
@@ -21,13 +21,13 @@ void drawAgents(const Shell& shell,const string& status,uint64_t now,bool change
         if (view==View::List) {
             focus=box(9,39,302,38,accent,4);
             for (int i=0;i<3;i++) {
-                names[i]=label(17,46+i*42,87,&dial_19);
-                ids[i]=label(105,51+i*42,46,&dial_13);
-                states[i]=label(151,51+i*42,150,&dial_13,ink,LV_TEXT_ALIGN_RIGHT);
+                names[i]=label(17,38+i*42,284,&dial_19);
+                projects[i]=label(17,60+i*42,164,&dial_13);
+                states[i]=label(184,60+i*42,117,&dial_13,ink,LV_TEXT_ALIGN_RIGHT);
             }
         } else {
             box(13,133,294,1,line);
-            foot=label(13,143,210,&dial_13);
+            foot=label(13,143,210,&dial_13,ink,LV_TEXT_ALIGN_LEFT,view==View::Detail);
             hint=label(224,143,83,&dial_13,grey,LV_TEXT_ALIGN_RIGHT);
             // A small orange bench robot. Only the eyes, beacon and grille move.
             box(57,49,4,13,grey);
@@ -39,8 +39,10 @@ void drawAgents(const Shell& shell,const string& status,uint64_t now,bool change
             for (int i=0;i<2;i++) eyes[i]=box(39+i*33,73,10,16,ink,4);
             mouth=box(55,92,12,3,ink,1);
             for (int i=0;i<3;i++) dots[i]=box(49+i*9,106,6,3,paper,1);
-            sub=label(125,53,182,&dial_13,grey);
-            title=label(125,75,182,&dial_19);
+            if (view==View::Detail)
+                context=label(125,99,182,&dial_13,grey,LV_TEXT_ALIGN_LEFT,true);
+            sub=label(125,view==View::Detail?43:53,182,&dial_13,grey,LV_TEXT_ALIGN_LEFT,true);
+            title=label(125,view==View::Detail?66:75,182,&dial_19,ink,LV_TEXT_ALIGN_LEFT,true);
         }
     }
     const char* labels[]={"Needs attention","Working","Finished","Disconnected","No sessions"};
@@ -53,30 +55,41 @@ void drawAgents(const Shell& shell,const string& status,uint64_t now,bool change
             int k=start+i;
             bool exists=k<int(rows.size());
             bool selected=k==m.index;
-            for (auto obj:{names[i],ids[i],states[i]})
-                lv_obj_set_style_text_color(obj,lv_color_hex(selected?paper:obj==ids[i]?grey:ink),0);
-            put(names[i],exists?rows[k].name():"");
-            put(ids[i],exists?rows[k].id.substr(0,4):"");
-            put(states[i],exists?labels[int(rows[k].state)]:"");
+            for (auto obj:{names[i],projects[i],states[i]})
+                lv_obj_set_style_text_color(obj,lv_color_hex(selected?paper:obj==projects[i]?grey:ink),0);
+            auto mode=selected?LV_LABEL_LONG_SCROLL_CIRCULAR:LV_LABEL_LONG_DOT;
+            if (lv_label_get_long_mode(names[i])!=mode) lv_label_set_long_mode(names[i],mode);
+            put(names[i],exists?(rows[k].title.empty()?rows[k].name():rows[k].title):"");
+            put(projects[i],exists?string(rows[k].name())+
+                (rows[k].project.empty()?"":" / "+rows[k].project):"");
+            const char* statusText=!exists?"":rows[k].state==State::Attention?"Attention":labels[int(rows[k].state)];
+            int available=276-lv_text_get_width(statusText,std::char_traits<char>::length(statusText),&dial_13,0);
+            lv_obj_set_width(projects[i],available);
+            put(states[i],statusText);
         }
         return;
     }
     bool detail=view==View::Detail;
     auto state=!live?State::Disconnected:detail?rows[m.index].state:m.summary();
-    put(head,detail?"AGENTS  /  SESSION":"AGENTS");
+    const auto* row=detail?&rows[m.index]:nullptr;
+    put(head,detail?(row->claude?"AGENTS  /  CLAUDE":"AGENTS  /  CODEX"):"AGENTS");
     if (live) {
         int claude=0;
         for (auto& row:rows) claude+=row.claude;
-        put(sub,detail?string(rows[m.index].name())+"  /  "+rows[m.index].id.substr(0,8):
+        put(sub,detail?row->project:
             "CODEX "+number(rows.size()-claude)+"  CLAUDE "+number(claude));
-        put(title,labels[int(state)]);
+        put(title,detail && !row->title.empty()?row->title:labels[int(state)]);
+        if (detail) put(context,row->title.empty()?"":labels[int(state)]);
     } else {
         const char* messages[]={"Pair over USB","Connecting","No updates","Online",
                                 "Status stale","Relay offline","Access denied","Invalid update"};
         put(sub,feed==Feed::Unpaired?"SETUP":"COMPANION");
         put(title,shell.network!=Link::Online?"Wi-Fi offline":messages[int(feed)]);
     }
-    put(foot,detail?"ID  "+rows[m.index].id:live?(rows.empty()?"Waiting for activity":"DIAL   Sessions"):
+    string duration;
+    if (detail && row->minutes>=0)
+        duration=row->minutes==0?"<1m":std::to_string(row->minutes)+"m";
+    put(foot,detail?duration+(!duration.empty() && !row->model.empty()?"  /  ":"")+row->model:live?(rows.empty()?"Waiting for activity":"DIAL   Sessions"):
         feed==Feed::Stale?"No update for 90s":"HOLD   Apps");
     put(hint,detail?"BTN Back":"BTN Apps");
     bool off=state==State::Disconnected, busy=state==State::Working;

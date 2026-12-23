@@ -9,7 +9,7 @@ Use the dial to control playback, browse playlists and choose where music plays.
 
 Hold the dial for 1.5 seconds from any awake screen to open Apps. Turn and click to select Spotify, Settings or Agents. The button goes back. Settings shows battery and Wi-Fi status. Click Timeout to cycle the saved display timeout. USB keeps the display awake.
 
-[Agents](agents/) shows Codex and Claude Code activity over Wi-Fi. Click the dial for sessions, turn to highlight one and click for details. The button goes back. Use the local preview or a private Cloudflare Worker and D1 relay across networks.
+[Agents](agents/) shows Codex and Claude Code activity over Wi-Fi. The cloud companion encrypts conversation titles, project labels, models and elapsed times for the board. Click the dial for sessions, turn to highlight one and click for details. The button goes back. Use the local preview or a private Cloudflare Worker and D1 relay across networks.
 
 ![Agents summary](docs/agents.png) ![Individual sessions](docs/sessions.png)
 

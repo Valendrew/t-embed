@@ -21,6 +21,11 @@ function role(name) {
     throw Error('Invalid relay configuration');
   return data;
 }
+function displayKey() {
+  const key = read('display.json').key;
+  if (!/^[0-9a-f]{64}$/.test(key)) throw Error('Invalid display key');
+  return key;
+}
 function usb(packet) {
   execFileSync('python3',[fileURLToPath(new URL('../tools/board.py',import.meta.url)),'agents'],
     {input:packet+'\n',stdio:['pipe','inherit','inherit']});
@@ -40,16 +45,19 @@ if (action === 'init') {
   const {READER,WRITER} = read('secrets.json');
   save('reader.json',{host:arg,reader:READER});
   save('writer.json',{host:arg,writer:WRITER});
+} else if (action === 'keygen') {
+  save('display.json',{key:randomBytes(32).toString('hex')});
 } else if (action === 'start') {
   const {host,writer} = role('writer');
   const socket = file('events.sock');
-  const stop = await companion(socket, body => exchange('https://'+host,undefined,writer,body));
+  const stop = await companion(socket, body => exchange('https://'+host,undefined,writer,body),
+    Buffer.from(displayKey(),'hex'));
   console.log('Private hook socket',socket);
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal,stop);
 } else if (action === 'pair') {
-  usb(JSON.stringify(role('reader')));
+  usb(JSON.stringify({...role('reader'),display:displayKey()}));
 } else if (action === 'forget') {
   usb('FORGET');
 } else {
-  throw Error('Expected init <D1 UUID>, bind <hostname>, start, pair or forget');
+  throw Error('Expected init <D1 UUID>, bind <hostname>, keygen, start, pair or forget');
 }

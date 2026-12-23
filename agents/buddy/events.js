@@ -3,16 +3,21 @@
 import { randomBytes } from 'node:crypto';
 
 export class StateCoordinator {
+    #number = 0;
     #sessions = new Map();
     #activeLeaseMs = 10 * 60_000;
     #attentionLeaseMs = 30 * 60_000;
     #subagentLeaseMs = 30 * 60_000;
 
-    rows(now = Date.now()) {
+    rows(now = Date.now(), withDetails = false) {
         const rows = [];
         for (const [id, session] of this.#sessions) {
             for (const [key, child] of session.subagents) {
                 if (child.leaseUntil <= now) session.subagents.delete(key);
+            }
+            if (session.started === undefined) {
+                if (now-session.lastSeenAt>=this.#activeLeaseMs) this.#sessions.delete(id);
+                continue;
             }
             const state = session.attentionUntil > now ? 'attention'
                 : session.activeUntil > now || session.subagents.size ? 'working'
@@ -22,7 +27,10 @@ export class StateCoordinator {
                 this.#sessions.delete(id);
                 continue;
             }
-            rows.push({id: session.alias, agent: id.split(':')[0], state});
+            const row = {id: session.alias, agent: id.split(':')[0], state};
+            if (withDetails) row.details = {sessionId:id,started:session.started,number:session.number,
+                ended:session.finished ? session.lastSeenAt : undefined,...session.details};
+            rows.push(row);
         }
         const order = ['attention', 'working', 'finished', 'disconnected'];
         return rows.sort((a,b) => order.indexOf(a.state) - order.indexOf(b.state)).slice(0, 16);
@@ -35,7 +43,6 @@ export class StateCoordinator {
             this.#sessions.delete(sessionId);
             return;
         }
-        if (event === 'sessionStart') return;
         const agentId = payload.subagentId;
         if (event === 'subagentStop' && !payload.parentSessionId && agentId) {
             for (const [id, row] of this.#sessions) {
@@ -45,11 +52,17 @@ export class StateCoordinator {
         let session = this.#sessions.get(sessionId);
         if (!session) {
             if (event === 'subagentStop' || this.#sessions.size >= 128) return;
-            session = {alias: randomBytes(8).toString('hex'), subagents: new Map(),
+            session = {details:{}, alias: randomBytes(8).toString('hex'), subagents: new Map(),
                        activeUntil: 0, attentionUntil: 0};
             this.#sessions.set(sessionId, session);
         }
         session.lastSeenAt = now;
+        for (const key of ['title','model','project']) {
+            if (typeof payload[key] === 'string') session.details[key] = payload[key];
+        }
+        if (event === 'sessionStart') return;
+        session.started ??= now;
+        session.number ??= ++this.#number;
         if (event === 'subagentStart' || event === 'subagentStop') {
             const key = agentId ?? 'anonymous';
             const count = session.subagents.get(key)?.instances ?? 0;
