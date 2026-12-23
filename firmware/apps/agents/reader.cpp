@@ -2,6 +2,7 @@
 #include "protocol.hpp"
 #include "../../system/runtime.hpp"
 #include "esp_http_client.h"
+#include "esp_crt_bundle.h"
 #include "lwip/inet.h"
 #include <mutex>
 
@@ -21,6 +22,10 @@ std::string endpoint, authorization, certificate;
 esp_http_client_handle_t client=nullptr;
 uint64_t nextPoll=0;
 bool probe=false;
+nvs_handle_t storage;
+std::string candidate;
+uint64_t deadline=0;
+constexpr size_t storedSize=384;
 void closeClient() {
     if (client) esp_http_client_cleanup(client);
     client=nullptr;
@@ -42,8 +47,9 @@ Snapshot fetch() {
     if (!client) {
         esp_http_client_config_t config{};
         config.url=endpoint.c_str();
-        config.cert_pem=certificate.c_str();
-        config.timeout_ms=2500;
+        if (certificate.empty()) config.crt_bundle_attach=esp_crt_bundle_attach;
+        else config.cert_pem=certificate.c_str();
+        config.timeout_ms=certificate.empty()?4500:2500;
         config.disable_auto_redirect=true;
         config.event_handler=onEvent;
         client=esp_http_client_init(&config);
@@ -66,31 +72,50 @@ bool receive(Snapshot& snapshot) {
     return true;
 }
 
-bool pair(const std::string& packet) {
-    if (packet=="CLEAR") {
-        closeClient();
-        endpoint.clear(); certificate.clear(); authorization.clear();
-        probe=false;
-        post({});
-        return true;
-    }
-    // A temporary LAN reader. Never save the key to NVS or accept a URL from a hook.
+static bool configure(const std::string& packet,bool saved) {
     if (packet.size()>1024 || packet.find('\0')!=std::string::npos ||
         packet.find("\\u0000")!=std::string::npos || packet.find('[')!=std::string::npos ||
         std::count(packet.begin(),packet.end(),'{')!=1) return false;
     Json config(cJSON_ParseWithOpts(packet.c_str(),nullptr,true),cJSON_Delete);
     auto host=text(config.get(),"host"), key=text(config.get(),"reader"), cert=text(config.get(),"cert");
-    in_addr addr{};
-    if (inet_pton(AF_INET,host.c_str(),&addr)!=1 || !hexId(key,64) ||
-        cert.rfind("-----BEGIN CERTIFICATE-----\n",0)!=0) return false;
-    unsigned ip=ntohl(addr.s_addr);
-    if (ip>>24!=10 && ip>>20!=0xac1 && ip>>16!=0xc0a8) return false;
+    if (!hexId(key,64)) return false;
+    bool cloud=cloudHost(host);
+    if (cloud) {
+        if (packet.size()>=storedSize || cJSON_GetArraySize(config.get())!=2) return false;
+    } else {
+        in_addr addr{};
+        if (saved || inet_pton(AF_INET,host.c_str(),&addr)!=1 ||
+            cert.rfind("-----BEGIN CERTIFICATE-----\n",0)!=0) return false;
+        unsigned ip=ntohl(addr.s_addr);
+        if (ip>>24!=10 && ip>>20!=0xac1 && ip>>16!=0xc0a8) return false;
+    }
     closeClient();
-    endpoint="https://"+host+":8443/v1/state";
+    endpoint="https://"+host+(cloud?"/v1/state":":8443/v1/state");
     authorization="Bearer "+key;
     certificate=cert;
-    probe=true;
+    candidate=cloud && !saved?packet:"";
+    probe=!saved;
+    deadline=millis_now()+12000;
     post({Feed::Connecting,{},0});
+    return true;
+}
+
+void restore(nvs_handle_t store) {
+    storage=store;
+    closeClient();
+    endpoint.clear(); certificate.clear(); authorization.clear(); candidate.clear();
+    probe=false;
+    char packet[storedSize];
+    size_t size=sizeof(packet);
+    if (nvs_get_str(store,"agents",packet,&size)!=ESP_OK || !configure(packet,true)) post({});
+}
+
+bool pair(const std::string& packet) {
+    if (packet=="FORGET") {
+        auto result=nvs_erase_key(storage,"agents");
+        if ((result!=ESP_OK && result!=ESP_ERR_NVS_NOT_FOUND) || nvs_commit(storage)!=ESP_OK) return false;
+    } else if (packet!="CLEAR") return configure(packet,false);
+    restore(storage);
     return true;
 }
 
@@ -98,6 +123,10 @@ std::string service(unsigned generation,bool ready) {
     static unsigned seen=0;
     static unsigned failures=0;
     if (endpoint.empty()) return {};
+    if (probe && millis_now()>=deadline) {
+        restore(storage);
+        return "AGENTS FAILED\n";
+    }
     if (seen!=generation || !ready || (!foreground && !probe)) {
         seen=generation;
         closeClient();
@@ -108,6 +137,14 @@ std::string service(unsigned generation,bool ready) {
     probe=false;
     auto snapshot=fetch();
     bool success=snapshot.feed==Feed::Online;
+    // A bad replacement must leave the previous working reader intact.
+    if (!candidate.empty()) {
+        if (!success || nvs_set_str(storage,"agents",candidate.c_str())!=ESP_OK || nvs_commit(storage)!=ESP_OK) {
+            restore(storage);
+            return "AGENTS FAILED\n";
+        }
+        candidate.clear();
+    }
     bool quiet=success && snapshot.rows.empty();
     if (!success) closeClient();
     failures=success?0:std::min(4U,failures+1);

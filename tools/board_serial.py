@@ -86,7 +86,7 @@ def agents(port, packet):
     end = time.monotonic() + 20
     while time.monotonic() < end:
         line = port.readline().strip()
-        if line == b"AGENTS OK" and packet == b"CLEAR\n":
+        if line == b"AGENTS OK" and packet in (b"CLEAR\n", b"FORGET\n"):
             return
         if line in (b"AGENTS INVALID", b"AGENTS FAILED"):
             sys.exit("Agents pairing or HTTPS read failed.")

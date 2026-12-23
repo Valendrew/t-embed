@@ -626,6 +626,7 @@ void reject(const Job& job,const string& reason) {
 void network(void*) {
     using namespace dial;
     loadSetup();
+    agents::restore(store);
     publish("Connecting Wi-Fi");
     wifi.init();
     wifi.start(Credentials(config.get()));

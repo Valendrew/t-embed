@@ -117,3 +117,39 @@ test('board preview verifies TLS, limits access to authenticated reads', async t
   assert.equal(result.status,200);
   assert.deepEqual(JSON.parse(result.text),{status:'unknown',sessions:[]});
 });
+
+test('authenticated reads and writes have independent edge limits', async t => {
+  const app = await local(1);
+  t.after(app.close);
+  assert.equal((await app.send(app.writer)).status,401);
+  assert.equal((await app.send(app.reader)).status,200);
+  assert.equal((await app.send(app.reader)).status,429);
+  assert.equal((await app.send(app.writer,{sent:Date.now(),sessions:[]})).status,204);
+});
+
+test('cloud provisioning keeps roles separate and never overwrites keys', async t => {
+  const {mkdtempSync, mkdirSync, copyFileSync, readFileSync, statSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(),'relay-'));
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'agents','buddy'),{recursive:true});
+  for (const name of ['cloud.mjs','companion.mjs','buddy/events.js','wrangler.example.json'])
+    copyFileSync(name,join(root,'agents',name));
+  const run = (...args) => execFileSync(process.execPath,['agents/cloud.mjs',...args],{cwd:root,stdio:'pipe'});
+  const init = () => run('init','00000000-0000-0000-0000-000000000001');
+  assert.equal(init().length,0);
+  assert.throws(init);
+  assert.throws(() => run('bind','t-embed-agents.example.workers.dev.evil'));
+  const host = 't-embed-agents.example.workers.dev';
+  assert.equal(run('bind',host).length,0);
+  function config(name) {
+    const file = join(root,'private','c4',name+'.json');
+    assert.equal(statSync(file).mode & 0o777,0o600);
+    return JSON.parse(readFileSync(file,'utf8'));
+  }
+  const {READER,WRITER} = config('secrets');
+  assert.notEqual(READER,WRITER);
+  assert.deepEqual(config('reader'),{host,reader:READER});
+  assert.deepEqual(config('writer'),{host,writer:WRITER});
+});

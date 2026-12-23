@@ -6,6 +6,10 @@ using namespace dial;
 int main() {
     {
         using namespace agents;
+        assert(cloudHost("t-embed-agents.example.workers.dev"));
+        for (auto host:{"example.org","a.b.workers.dev.evil","a.b.workers.dev:443",
+                        "a.b.workers.dev/path","x@y.b.workers.dev","a..workers.dev","-.b.workers.dev"})
+            assert(!cloudHost(host));
         auto read=[](std::string rows) {
             return parse(R"({"ageMs":50,"status":"online","sessions":[)"+rows+"]}",100);
         };

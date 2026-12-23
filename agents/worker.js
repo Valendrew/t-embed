@@ -1,4 +1,4 @@
-// One write-only companion and one read-only display in C2.
+// One write-only companion and one read-only display.
 const reply = (status, data) => new Response(data && JSON.stringify(data), {
   status, headers: {'cache-control': 'no-store', 'content-type': 'application/json'}
 });
@@ -26,6 +26,9 @@ export default {
     if (actual.length !== expected.length || !crypto.subtle.timingSafeEqual(actual, expected))
       return reply(401);
 
+    // Limit authenticated requests before touching D1. Never use a secret as a bucket key.
+    if (!(await env.LIMIT.limit({key: read ? 'display' : 'companion'})).success)
+      return reply(429);
     const now = Date.now();
     if (read) {
       const row = await env.DB.prepare("SELECT received, sessions FROM snapshots WHERE source='agents'").first();

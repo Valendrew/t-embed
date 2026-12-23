@@ -8,6 +8,18 @@ inline bool hexId(const std::string& value,size_t length) {
     return value.size()==length && value.find_first_not_of("0123456789abcdef")==std::string::npos;
 }
 
+// Only the two DNS labels of a workers.dev deployment. No ports, paths or userinfo.
+inline bool cloudHost(const std::string& host) {
+    auto dot=host.find('.');
+    if (dot==std::string::npos || host.substr(dot+1).find('.')==std::string::npos) return false;
+    auto end=host.find('.',dot+1);
+    if (host.substr(end)!=".workers.dev") return false;
+    for (auto label:{host.substr(0,dot),host.substr(dot+1,end-dot-1)})
+        if (label.empty() || label.size()>63 || label.front()=='-' || label.back()=='-' ||
+            label.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=std::string::npos) return false;
+    return true;
+}
+
 // Accept only the flat, bounded Worker response. Limit nesting before recursive parsing.
 inline Snapshot parse(const std::string& body,uint64_t now) {
     Snapshot invalid{Feed::Invalid,{},0};

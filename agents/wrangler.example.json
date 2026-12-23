@@ -1,0 +1,14 @@
+{
+  "name": "t-embed-agents",
+  "main": "../../agents/worker.js",
+  "compatibility_date": "2026-05-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {"enabled":false},
+  "d1_databases": [
+    {"binding":"DB","database_name":"t-embed-agents","database_id":"00000000-0000-0000-0000-000000000000"}
+  ],
+  "ratelimits": [
+    {"name":"LIMIT","namespace_id":"721345","simple":{"limit":120,"period":60}}
+  ]
+}

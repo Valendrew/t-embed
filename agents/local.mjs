@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {companion, exchange} from './companion.mjs';
 
-export async function local() {
+export async function local(limit = 120) {
   const dir = mkdtempSync(join(tmpdir(), 'agents-'));
   const socket = join(dir, 'events.sock');
   const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem');
@@ -28,6 +28,7 @@ export async function local() {
     mf = new Miniflare(convertV4MiniflareOptions({
       host: '127.0.0.1', https: true, httpsKey: readFileSync(key,'utf8'), httpsCert: ca,
       workers: [{name:'relay', modules: true, scriptPath: 'worker.js', compatibilityDate: '2026-05-01',
+        ratelimits: {LIMIT:{namespace_id:'721345', simple:{limit,period:60}}},
         d1Databases: ['DB'], bindings: {READER: reader, WRITER: writer}}]
     }));
     const origin = await mf.ready;

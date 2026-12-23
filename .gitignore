@@ -30,3 +30,4 @@ firmware/sdkconfig*
 /agents/node_modules/
 /agents/.wrangler/
 /agents/.dev.vars*
+/.wrangler/
