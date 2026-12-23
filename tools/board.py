@@ -98,7 +98,7 @@ def main():
                        "--port", "/dev/remote", "flash_id"], check=True)
     elif args.action == "flash":
         build = ROOT / "firmware/build"
-        if not (build / "spotify_remote.bin").is_file():
+        if not (build / "t_embed.bin").is_file():
             raise CheckError("build the firmware first")
         subprocess.run(docker(device) + ["-v", f"{build}:/out:ro", "-w", "/out", IMAGE,
                        "esptool.py", "--before", "usb_reset", "--chip", "esp32s3", "--port", "/dev/remote",

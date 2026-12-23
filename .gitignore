@@ -20,3 +20,8 @@ build/
 
 firmware/sdkconfig*
 !firmware/sdkconfig.defaults
+
+# Local workspace
+/AGENTS.md
+/.githooks/
+/private/

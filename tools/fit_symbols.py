@@ -4,8 +4,8 @@ import sys
 from pathlib import Path
 
 size = sys.argv[1]
-primary = Path(f"src/fonts/dial_{size}.c").read_text()
-fallback = Path(f"src/fonts/rtl_{size}.c")
+primary = Path(f"firmware/ui/fonts/dial_{size}.c").read_text()
+fallback = Path(f"firmware/ui/fonts/rtl_{size}.c")
 source = fallback.read_text()
 bottom = -int(re.search(r"\.base_line = (\d+)", primary)[1])
 top = bottom + int(re.search(r"\.line_height = (\d+)", primary)[1])
