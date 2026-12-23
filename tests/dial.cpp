@@ -241,6 +241,11 @@ int main() {
     s.input(0,true,false,120010); assert(s.visible());
     s.input(0,true,false,122000); s.input(0,false,false,122001);
     assert(s.visible() && s.spotify.jobs.empty());
+    s.asleep=true;
+    s.input(0,false,true,122002); s.input(0,false,false,122003);
+    assert(s.visible() && s.spotify.jobs.empty());
+    s.asleep=true; s.input(1,false,false,122004);
+    assert(s.visible() && s.spotify.jobs.empty());
     s.spotify=open(1);
     s.input(0,true,false,122010); assert(s.cue(122610));
     s.input(0,true,false,123510); s.input(0,false,false,123511);

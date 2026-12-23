@@ -1,9 +1,9 @@
 #pragma once
 #include "../apps/spotify/app.hpp"
+#include "link.hpp"
 
 namespace dial {
 enum class Screen { Spotify, Switcher, Settings, Wifi };
-enum class Link { Unconfigured, Offline, Connecting, Online };
 
 struct Shell {
     App spotify;

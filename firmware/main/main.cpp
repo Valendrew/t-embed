@@ -227,7 +227,7 @@ extern "C" void app_main() {
         artworkView=app.artworkView;
         hidden=!shell.visible();
         if (shell.refresh) { refreshPlayback=true; shell.refresh=false; }
-        shell.network=linkState.load();
+        shell.network=dial::linkState.load();
         if (sleeping.exchange(shell.asleep)!=shell.asleep) {
             traceEvent(shell.asleep?"sleep":"wake",battery());
             if (shell.asleep) {

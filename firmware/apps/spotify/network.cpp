@@ -3,8 +3,7 @@
 #include "driver/usb_serial_jtag.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
-#include "esp_netif_sntp.h"
-#include "esp_wifi.h"
+#include "../../system/wifi.hpp"
 #include "esp_system.h"
 #include "nvs_flash.h"
 #include "cJSON.h"
@@ -33,20 +32,13 @@ void traceEvent(const char* event,int value,int detail) {
 
 namespace {
 using namespace dial;
-using Json=std::unique_ptr<cJSON,decltype(&cJSON_Delete)>;
-auto field(cJSON* obj,const char* key) { return cJSON_GetObjectItemCaseSensitive(obj,key); }
-string text(cJSON* obj,const char* key) {
-    auto s=cJSON_GetStringValue(field(obj,key));
-    return s?s:"";
-}
 int number(cJSON* obj,const char* key,int fallback=0) {
     auto v=field(obj,key);
     return cJSON_IsNumber(v)?v->valueint:fallback;
 }
-std::atomic<bool> connected{false};
+Wifi wifi;
 Player player;
 unsigned completed=0;
-std::atomic<unsigned> generation{0};
 string requestedImage;
 CoverCooldown coverCooldown;
 string bearer;
@@ -102,12 +94,10 @@ void publish(const string& msg="") {
     // Only fixed messages cross the serial port.
     usb("REMOTE "+(msg.empty()?string(player.active?"Active":"Idle"):msg)+"\n");
 }
-bool save() {
-    auto data=cJSON_PrintUnformatted(config.get());
-    if (!data) return false;
-    bool ok=nvs_set_blob(store,"setup",data,strlen(data)+1)==ESP_OK && nvs_commit(store)==ESP_OK;
-    cJSON_free(data);
-    return ok;
+bool save(cJSON* setup) {
+    return writeSetup(setup,[](const char* data,size_t size) {
+        return nvs_set_blob(store,"setup",data,size)==ESP_OK && nvs_commit(store)==ESP_OK;
+    });
 }
 bool valid() {
     auto ssid=text(config.get(),"ssid"),key=text(config.get(),"key");
@@ -118,7 +108,7 @@ bool valid() {
 void loadSetup() {
     usb_serial_jtag_driver_config_t cfg{.tx_buffer_size=1024,.rx_buffer_size=8192};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&cfg));
-    if (nvs_flash_init()!=ESP_OK || nvs_open("dial",NVS_READWRITE,&store)!=ESP_OK) {
+    if (nvs_open("dial",NVS_READWRITE,&store)!=ESP_OK) {
         publish("Storage unavailable");
         for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
     }
@@ -135,36 +125,17 @@ void loadSetup() {
         char c;
         if (usb_serial_jtag_read_bytes(&c,1,pdMS_TO_TICKS(500))!=1) continue;
         if (c!='\n') { if (line.size()<8192) line+=c; continue; }
+        if (line=="STATUS") { publish("USB setup required"); line.clear(); continue; }
+        if (line=="WIFI?") { usb("WIFI NO SETUP\n"); line.clear(); continue; }
         if (line=="HELLO") { usb("SPOTIFY-REMOTE-2\n"); ready=true; line.clear(); continue; }
         if (!ready) { line.clear(); continue; }
         config.reset(cJSON_Parse(line.c_str()));
         line.clear();
         if (!valid()) continue;
-        if (!save()) { publish("Cannot save setup"); continue; }
+        if (!save(config.get())) { publish("Cannot save setup"); continue; }
         usb("REMOTE Saved\n");
         return;
     }
-}
-void setup_wifi() {
-    wifi_config_t wifi{};
-    auto ssid=text(config.get(),"ssid"), key=text(config.get(),"key");
-    memcpy(wifi.sta.ssid,ssid.data(),ssid.size());
-    memcpy(wifi.sta.password,key.data(),key.size());
-    linkState=Link::Connecting;
-    publish("Connecting Wi-Fi");
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_sta();
-    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&init));
-    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
-        [](void*,esp_event_base_t,int32_t,void* data) { traceEvent("wifi-down",static_cast<wifi_event_sta_disconnected_t*>(data)->reason); connected=false; linkState=Link::Offline; ++generation; }, nullptr));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
-        [](void*,esp_event_base_t,int32_t,void*) { traceEvent("wifi-up"); connected=true; linkState=Link::Online; }, nullptr));
-    ESP_ERROR_CHECK(esp_wifi_start());
 }
 string encode(const string& s) {
     string out;
@@ -282,7 +253,7 @@ int http(const string& path,esp_http_client_method_t method,Json& result,
     if (!deadline) deadline=millis_now()+timing::browse;
     int status=requestOnce(path,method,result,body,auth);
     // One fresh attempt for transport failures only. Never replay a write.
-    if (connected && epoch==generation.load() && !sleeping &&
+    if (online() && epoch==generation.load() && !sleeping &&
         timing::retryRead(method==HTTP_METHOD_GET,status,millis_now(),deadline,jobsWaiting)) {
         closeApi();
         traceEvent("retry-get",status);
@@ -292,14 +263,14 @@ int http(const string& path,esp_http_client_method_t method,Json& result,
 }
 
 string failure(int code) {
-    if (code==timing::readTimeout) return connected?"Request timed out":"Waiting for Wi-Fi";
+    if (code==timing::readTimeout) return online()?"Request timed out":"Waiting for Wi-Fi";
     if (code==401) return "Login needs refresh";
     if (code==429) return quotaUntil==UINT64_MAX?"Spotify quota exhausted":"Spotify rate limit";
     if (code==403) return "Spotify denied access";
     if (code==404) return "Output unavailable";
     if (code==-2) return "Response too large";
     if (code==-3) return "Invalid response";
-    if (code<0) return connected?"Spotify unreachable":"Waiting for Wi-Fi";
+    if (code<0) return online()?"Spotify unreachable":"Waiting for Wi-Fi";
     return "Spotify error "+std::to_string(code);
 }
 // Keep CDN downloads off the Spotify control task. The UI permits only
@@ -312,13 +283,13 @@ void artwork(void*) {
         std::unique_ptr<Row> row(raw);
         Json ignored(nullptr,cJSON_Delete);
         if (row->key.empty()) {
-            if (hidden || !connected || requestOnce(row->image,HTTP_METHOD_GET,ignored,nullptr,false,true)!=200)
+            if (hidden || !online() || requestOnce(row->image,HTTP_METHOD_GET,ignored,nullptr,false,true)!=200)
                 post(imagesFailed,row->image);
             continue;
         }
         auto hit=std::find_if(cache.begin(),cache.end(),[&](const auto& c){return c->url==row->image;});
         if (hit!=cache.end()) row->art=*hit;
-        else if (!hidden && connected) {
+        else if (!hidden && online()) {
             auto art=std::make_shared<Cover>();
             art->url=row->image;
             if (requestOnce(row->image,HTTP_METHOD_GET,ignored,nullptr,false,true,false,art.get())==200) {
@@ -359,8 +330,7 @@ bool refreshToken() {
     authError.clear();
     auto replacement=text(response.get(),"refresh_token");
     if (!replacement.empty()) {
-        cJSON_ReplaceItemInObject(config.get(),"refresh",cJSON_CreateString(replacement.c_str()));
-        if (!save()) return authFailure("Cannot save login",UINT64_MAX);
+        if (!replaceString(config.get(),"refresh",replacement) || !save(config.get())) return authFailure("Cannot save login",UINT64_MAX);
     }
     bearer="Bearer "+text(response.get(),"access_token");
     renewAt=millis_now()+1000ULL*std::max(1,number(response.get(),"expires_in",3600)-90);
@@ -395,7 +365,7 @@ string thumbnail(cJSON* item,bool large=false) {
 void poll() {
     Json data(nullptr,cJSON_Delete);
     int code=http("/player",HTTP_METHOD_GET,data,nullptr,false,verifying?checks.deadline:0);
-    if (verifying && checks.interrupted(millis_now(),!connected || sleeping || code==429 || code==401))
+    if (verifying && checks.interrupted(millis_now(),!online() || sleeping || code==429 || code==401))
         stopVerification();
     if (code!=200 && code!=204) {
         // An unsuccessful read cannot confirm that a write failed.
@@ -453,7 +423,7 @@ Listing browse(const Job& job,string* sample=nullptr) {
     Json data(nullptr,cJSON_Delete);
     int code=http(path,HTTP_METHOD_GET,data,nullptr,false,job.deadline);
     if (code!=200) {
-        out.error=code==timing::readTimeout && connected && job.page==Page::Queue
+        out.error=code==timing::readTimeout && online() && job.page==Page::Queue
             ?"Queue request timed out":failure(code);
         return out;
     }
@@ -655,25 +625,31 @@ void reject(const Job& job,const string& reason) {
 void network(void*) {
     using namespace dial;
     loadSetup();
-    setup_wifi();
+    publish("Connecting Wi-Fi");
+    wifi.init();
+    wifi.start(Credentials(config.get()));
     xTaskCreate(artwork,"art",12288,nullptr,2,nullptr);
-    unsigned seen=0;
+    unsigned seen=generation.load();
     int failures=0;
-    uint64_t nextPoll=0, nextConnect=0;
-    bool started=false, wasOff=false, usbPowered=false, large=false;
+    uint64_t nextPoll=0;
+    bool wasOff=false, large=false;
     string command, sample;
     constexpr int queueCheck=6;
     int check=0;
     const Page pages[]={Page::Devices,Page::Playlists,Page::Liked,Page::History};
     for (;;) {
         char c;
-        bool plugged=usb_serial_jtag_is_connected();
-        if (plugged!=usbPowered) {
-            if (esp_wifi_set_ps(plugged?WIFI_PS_NONE:WIFI_PS_MIN_MODEM)==ESP_OK) usbPowered=plugged;
-        }
+        wifi.service(usb_serial_jtag_is_connected());
         if (apiClient && millis_now()-lastUse>timing::keepAlive) closeApi();
         while (usb_serial_jtag_read_bytes(&c,1,0)==1) {
             if (c=='\n') {
+                if (command=="WIFI?") usb("WIFI READY\n");
+                if (command.rfind("WIFI ",0)==0) {
+                    closeApi();
+                    auto result=changeWifi(config,command.substr(5),
+                        [](const Credentials& next){return wifi.join(next);},save);
+                    usb(string("WIFI ")+result+"\n");
+                }
                 if (command=="CHECK" && !check) { sample.clear(); check=1; }
                 if (!check && (command=="QUEUE" || command=="QUEUE-FRESH")) {
                     if (command=="QUEUE-FRESH") closeApi();
@@ -682,7 +658,7 @@ void network(void*) {
                 if (command=="LOG") dumpEvents();
                 if (command=="STATUS") publish(player.issue);
                 command.clear();
-            } else if (command.size()<16) command+=c;
+            } else if (command.size()<774) command+=c;
         }
         Job* raw=nullptr;
         // Keep waiting jobs in App so the dial can replace unsent volume changes.
@@ -703,7 +679,7 @@ void network(void*) {
             failures=0;
             requestedImage.clear();
             player={};
-            publish("Waiting for Wi-Fi");
+            if (!online()) publish("Waiting for Wi-Fi");
         }
         if (job) {
             traceEvent("queue",int(job->action),int(millis_now()+job->lifetime()-job->deadline));
@@ -711,25 +687,15 @@ void network(void*) {
         }
         auto now=millis_now();
         bool blocked=now<quotaUntil || now<authRetryAt;
-        if (verifying && checks.interrupted(now,blocked || !connected || sleeping || time(nullptr)<1700000000)) {
+        if (verifying && checks.interrupted(now,blocked || !online() || sleeping || time(nullptr)<1700000000)) {
             stopVerification();
             publish("Resume unconfirmed");
             nextPoll=0;
         }
-        if (connected) nextConnect=0;
-        if (connected && !started) {
-            esp_sntp_config_t ntp=ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
-            ESP_ERROR_CHECK(esp_netif_sntp_init(&ntp));
-            started=true;
-        }
-        if (!connected || time(nullptr)<1700000000) {
-            string msg=connected?"Syncing clock":"Waiting for Wi-Fi";
+        if (!online() || time(nullptr)<1700000000) {
+            string msg=online()?"Syncing clock":"Waiting for Wi-Fi";
             if (player.issue!=msg) { player={}; publish(msg); }
             if (job) reject(*job,msg);
-            if (!connected && now>=nextConnect) {
-                esp_wifi_connect();
-                nextConnect=now+timing::reconnect;
-            }
             nextPoll=0;
             continue;
         }
@@ -779,10 +745,10 @@ void network(void*) {
         if (large!=artworkView.load()) {
             large=artworkView.load(); requestedImage.clear(); nextPoll=0;
         }
-        if (hidden) { wasOff=true; continue; }
+        if (hidden && !verifying) { wasOff=true; continue; }
         if (refreshPlayback.exchange(false)) nextPoll=0;
         Row* meta=nullptr;
-        if (!wasOff && millis_now()<nextPoll && xQueueReceive(metadataRequests,&meta,0)) {
+        if (!hidden && !wasOff && millis_now()<nextPoll && xQueueReceive(metadataRequests,&meta,0)) {
             resolveRow(*meta);
             if (hidden || meta->image.empty() || !xQueueSend(images,&meta,0))
                 xQueueSend(metadataResults,&meta,portMAX_DELAY);

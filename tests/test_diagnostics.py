@@ -71,3 +71,29 @@ class Diagnostics(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Incomplete USB log"):
                     self.bridge.logs(port)
             self.assertLessEqual(clock[0], limit+1)
+
+    def test_wifi_handshake(self):
+        packet = b'{"ssid":"demo","key":"private-example"}\n'
+        for reply in [b"WIFI SAVED", b"WIFI JOIN FAILED", b"WIFI SAVE FAILED", b"WIFI NO SETUP"]:
+            port = Mock()
+            port.readline.side_effect = ([reply] if reply == b"WIFI NO SETUP" else
+                                         [b"WIFI READY", b"REMOTE private-example", reply])
+            with redirect_stdout(io.StringIO()) as out:
+                if reply == b"WIFI SAVED":
+                    self.bridge.wifi(port, packet)
+                else:
+                    with self.assertRaises(SystemExit) as error:
+                        self.bridge.wifi(port, packet)
+                    self.assertNotIn("private-example", str(error.exception))
+            self.assertNotIn("private-example", out.getvalue())
+            expected = [b"\nWIFI?\n"]
+            if reply != b"WIFI NO SETUP":
+                expected.append(b"WIFI " + packet)
+            self.assertEqual([call.args[0] for call in port.write.call_args_list], expected)
+
+    def test_status_rejects_arbitrary_serial_text(self):
+        port = Mock()
+        port.readline.return_value = b"REMOTE private-example"
+        with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as error:
+            self.bridge.run(port, b"")
+        self.assertNotIn("private-example", out.getvalue() + str(error.exception))

@@ -48,7 +48,7 @@ def favorites(entries):
     return pins
 
 
-def credentials(entries=None):
+def current_wifi():
     def nm(*args):
         return subprocess.check_output(["nmcli", "--escape", "no", *args],
                                        text=True, stderr=subprocess.DEVNULL).removesuffix("\n")
@@ -61,8 +61,20 @@ def credentials(entries=None):
     key = nm("--show-secrets", "-g", "802-11-wireless-security.psk", "connection", "show", ids[0])
     if not 1 <= len(ssid.encode()) <= 32 or not 1 <= len(key.encode()) <= 63 or key == "--":
         raise CheckError("current Wi-Fi passphrase unavailable or unsupported")
+    return dict(ssid=ssid, key=key)
+
+
+def wifi_packet():
+    network = current_wifi()
+    if len(network["key"].encode()) < 8 or any("\x00" in v for v in network.values()):
+        raise CheckError("unsupported personal Wi-Fi credentials")
+    return json.dumps(network, ensure_ascii=False).encode() + b"\n"
+
+
+def credentials(entries=None):
+    network = current_wifi()
     login = json.loads(STAGED.read_text())
-    packet = json.dumps(dict(ssid=ssid, key=key, favorites=favorites(entries), **login), ensure_ascii=False).encode()
+    packet = json.dumps(dict(**network, favorites=favorites(entries), **login), ensure_ascii=False).encode()
     if not login.get("refresh") or len(packet) >= 8192:
         raise CheckError("invalid setup packet")
     return packet + b"\n"
@@ -83,7 +95,7 @@ def docker(device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["login", "check", "identify", "flash", "setup", "status", "library", "queue", "logs"])
+    parser.add_argument("action", choices=["login", "check", "identify", "flash", "setup", "wifi", "status", "library", "queue", "logs"])
     parser.add_argument("--favorite", nargs=2, action="append", metavar=("NAME","PLAYLIST_URL"))
     args = parser.parse_args()
     if args.action == "login":
@@ -104,15 +116,21 @@ def main():
                        "esptool.py", "--before", "usb_reset", "--chip", "esp32s3", "--port", "/dev/remote",
                        "--baud", "460800", "write_flash", "@flash_args"], check=True)
     else:
-        packet = credentials(args.favorite) if args.action == "setup" else b""
+        packet = b""
+        if args.action == "setup":
+            packet = credentials(args.favorite)
+        elif args.action == "wifi":
+            packet = wifi_packet()
         subprocess.run(docker(device) + ["-v", f"{ROOT}/tools/board_serial.py:/usb.py:ro",
                        IMAGE, "python", "/usb.py", args.action], input=packet, check=True)
-        if packet:
+        if args.action == "setup":
             STAGED.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (CheckError, subprocess.CalledProcessError, OSError) as exc:
+    except (UnicodeError, subprocess.CalledProcessError, OSError):
+        sys.exit("Board operation failed. Check USB, Docker and NetworkManager.")
+    except CheckError as exc:
         sys.exit(f"Board operation failed: {exc}")

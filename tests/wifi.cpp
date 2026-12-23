@@ -1,0 +1,56 @@
+#include "../firmware/system/setup.hpp"
+#include <cassert>
+using namespace dial;
+
+int main() {
+    std::string disk=R"({"ssid":"old","key":"previous","refresh":"first","client":"demo","authorized":1750000000,"favorites":[{"name":"mix"}],"future":{"flag":true}})";
+    const std::string packet=R"({"ssid":"new","key":"candidate"})";
+    Json setup(nullptr,cJSON_Delete);
+    int attempts=0, writes=0;
+    bool available=false, writable=true;
+    std::string active;
+    auto join=[&](const Credentials& next) {
+        ++attempts;
+        if (next.ssid=="new" && !available) return false;
+        active=next.ssid;
+        return true;
+    };
+    auto save=[&](cJSON* obj) {
+        return writeSetup(obj,[&](const char* data,size_t n) {
+            ++writes;
+            if (!writable) return false;
+            disk.assign(data,n-1);
+            return true;
+        });
+    };
+    auto update=[&](std::string value) -> std::string {
+        return changeWifi(setup,value,join,save);
+    };
+    auto reboot=[&]{setup.reset(cJSON_Parse(disk.c_str()));};
+    assert(update(packet)=="NO SETUP");
+    reboot();
+    assert(update(R"({"ssid":"new","key":"short"})")=="INVALID");
+    assert(update(R"({"ssid":"new","key":"candidate","refresh":"bad"})")=="INVALID");
+    assert(update(packet+"junk")=="INVALID");
+    assert(attempts==0 && writes==0);
+    assert(update(packet)=="JOIN FAILED" && active=="old" && writes==0);
+    assert(replaceString(setup.get(),"refresh","second") && save(setup.get()));
+    available=true;
+    writable=false;
+    assert(update(packet)=="SAVE FAILED" && active=="old");
+    assert(text(setup.get(),"key")=="previous");
+    reboot();
+    assert(text(setup.get(),"ssid")=="old");
+    writable=true;
+    assert(update(packet)=="SAVED" && active=="new");
+    reboot();
+    assert(text(setup.get(),"refresh")=="second");
+    assert(replaceString(setup.get(),"refresh","third") && save(setup.get()));
+    reboot();
+    assert(text(setup.get(),"refresh")=="third" && text(setup.get(),"client")=="demo");
+    assert(text(setup.get(),"ssid")=="new" && text(setup.get(),"key")=="candidate");
+    assert(text(cJSON_GetArrayItem(field(setup.get(),"favorites"),0),"name")=="mix");
+    assert(cJSON_IsTrue(field(field(setup.get(),"future"),"flag")));
+    assert(replaceString(setup.get(),"refresh",std::string(8192,'x')));
+    assert(!save(setup.get()));
+}

@@ -72,6 +72,31 @@ def library(port):
         sys.exit("Some library requests failed")
 
 
+def wifi(port, packet):
+    port.reset_input_buffer()
+    port.write(b"\nWIFI?\n")
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        line = port.readline().strip()
+        if line == b"WIFI NO SETUP":
+            sys.exit("Complete initial board setup first.")
+        if line == b"WIFI READY":
+            break
+    else:
+        sys.exit("No Wi-Fi handshake. Check USB and firmware version.")
+    port.write(b"WIFI " + packet)
+    port.flush()
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        line = port.readline().strip()
+        if line == b"WIFI SAVED":
+            print("Wi-Fi connected and saved.")
+            return
+        if line in (b"WIFI INVALID", b"WIFI JOIN FAILED", b"WIFI SAVE FAILED"):
+            sys.exit("Wi-Fi update failed. Check the network and retry over USB.")
+    sys.exit("Wi-Fi update unconfirmed. Check board status.")
+
+
 def run(port, packet):
     if not packet:
         port.reset_input_buffer()
@@ -87,23 +112,30 @@ def run(port, packet):
                 break
         else:
             sys.exit("No setup handshake. Restart the board and retry setup.")
+    ready = {b"REMOTE Active", b"REMOTE Idle", b"REMOTE Choose playback device",
+             b"REMOTE Output unavailable", b"REMOTE Choose active device"}
+    waiting = {b"REMOTE Saved", b"REMOTE Connecting Wi-Fi", b"REMOTE Waiting for Wi-Fi",
+               b"REMOTE Syncing clock"}
+    errors = {b"REMOTE USB setup required", b"REMOTE Login expired - USB setup",
+              b"REMOTE Spotify unreachable", b"REMOTE Spotify rate limit", b"REMOTE Request timed out"}
     end = time.monotonic() + 90
     while time.monotonic() < end:
         line = port.readline().strip()
-        if line.startswith(b"REMOTE ") and len(line) < 100:
-            print(line.decode(errors="replace"), flush=True)
-            if line in (b"REMOTE Active", b"REMOTE Idle", b"REMOTE Choose playback device",
-                        b"REMOTE Output unavailable", b"REMOTE Choose active device"):
+        if line.startswith(b"REMOTE "):
+            if line in ready or line in waiting or line in errors:
+                print(line.decode(), flush=True)
+            if line in ready:
                 return
-            if line not in (b"REMOTE Saved", b"REMOTE Connecting Wi-Fi", b"REMOTE Waiting for Wi-Fi",
-                            b"REMOTE Syncing clock"):
+            if line not in waiting:
                 sys.exit("Remote reported a problem.")
     sys.exit("No confirmed Spotify state from the board.")
 
 
 if __name__ == "__main__":
     with serial.Serial("/dev/remote", 115200, timeout=1, write_timeout=4) as port:
-        if sys.argv[1] == "logs":
+        if sys.argv[1] == "wifi":
+            wifi(port, sys.stdin.buffer.readline())
+        elif sys.argv[1] == "logs":
             logs(port)
         elif sys.argv[1] == "queue":
             queue_check(port)

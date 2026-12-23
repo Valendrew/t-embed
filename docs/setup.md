@@ -28,11 +28,21 @@ python3 tools/board.py setup
 python3 tools/board.py status
 ```
 
-Setup reads the current Wi-Fi network and passphrase from NetworkManager and sends them with the authorization over USB. To pin playlists, add up to eight `--favorite NAME PLAYLIST_URL` arguments to the setup command. A board with a valid saved configuration skips setup. To change accounts or Wi-Fi, erase the saved configuration from Settings and repeat login and setup.
+Setup reads the current Wi-Fi network and passphrase from NetworkManager and sends them with the authorization over USB. To pin playlists, add up to eight `--favorite NAME PLAYLIST_URL` arguments to the setup command. A board with a valid saved configuration skips setup. Changing accounts requires erasing the saved configuration from Spotify settings and repeating login and setup.
+
+## Change Wi-Fi only
+
+On a configured board, hold the dial for 1.5 seconds and choose Settings → Wi-Fi for instructions. This works while offline. Connect the board by USB and join the desired 2.4 GHz personal network on the Linux computer. From the repository root run
+
+```sh
+python3 tools/board.py wifi
+```
+
+The command reads the single active Wi-Fi profile from NetworkManager. It needs a saved passphrase of 8–63 bytes. It does not read or remove a staged Spotify grant. The board tests the connection in RAM and saves it after receiving an IP address. This checks local connectivity only. Allow up to a minute while the board tries to join and, on failure, reconnects to its previous network. If the result is uncertain, check Settings or run `python3 tools/board.py status`. You can retry over USB even if the previous network is unavailable. Only one network is saved. The Spotify login and pinned playlists stay in place.
 
 ## Credential storage
 
-The board stores Wi-Fi credentials and the refresh token in unencrypted NVS. Use a trusted USB connection. The host stages the grant in `~/.config/t-embed-spotify-remote/board-pending.json` until setup succeeds. Keep this file private. The Settings erase operation is a logical deletion, not a secure wipe.
+The board stores Wi-Fi credentials and the refresh token in unencrypted NVS. Use a trusted USB connection. The host stages the grant in `~/.config/t-embed-spotify-remote/board-pending.json` until setup succeeds. Keep this file private. The Spotify settings erase operation is a logical deletion, not a secure wipe.
 
 ## Diagnostics
 

@@ -39,3 +39,21 @@ class Setup(unittest.TestCase):
                     packet = json.loads(board.credentials())
                     self.assertNotIn("access_token", packet)
                     self.assertEqual(packet["refresh"], "demo")
+
+    def test_wifi_only(self):
+        with patch.object(board.subprocess, "check_output",
+                          side_effect=["id:802-11-wireless", "café", "example pass"]), \
+             patch.object(board, "STAGED") as staged, patch.object(board, "port", return_value="/dev/demo"), \
+             patch.object(board.subprocess, "run") as run, patch.object(sys, "argv", ["board.py", "wifi"]):
+            board.main()
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]), {"ssid": "café", "key": "example pass"})
+            self.assertEqual(run.call_args.args[0][-1], "wifi")
+            self.assertFalse(staged.mock_calls)
+
+    def test_bad_wifi_credentials(self):
+        for ssid, key in [("é"*17, "example pass"), ("name", "--"), ("name", "short")]:
+            with patch.object(board.subprocess, "check_output",
+                              side_effect=["id:802-11-wireless", ssid, key]), \
+                 self.assertRaises(board.CheckError) as error:
+                board.wifi_packet()
+            self.assertNotIn(key, str(error.exception))

@@ -11,3 +11,5 @@ python3 -m unittest discover -s tests
 ```
 
 Use Left and Right for the dial, Enter for a dial click and Space for the button. Release after 600 ms for a long press. Hold Enter for 1.5 seconds to open Apps. Select Settings to cycle the timeout or view Wi-Fi instructions. The simulator keeps changes only until exit. Press I for idle, S for sleep and Esc to quit. No Spotify login is required.
+
+Run `tools/test-wifi.sh` with the board build image installed to test setup updates and recovery offline against ESP-IDF’s cJSON library.
