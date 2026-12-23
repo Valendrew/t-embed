@@ -88,10 +88,13 @@ void dumpEvents() {
     }
     usb("LOG END\n");
 }
+bool networkIssue(const string& msg) {
+    return msg=="Spotify unreachable" || msg=="Request timed out";
+}
 void publish(const string& msg="") {
     player.verifying=verifying!=0;
     player.failedResume=failedResume;
-    player.offline=msg=="Waiting for Wi-Fi" || msg=="Spotify unreachable" ||
+    player.offline=msg=="Waiting for Wi-Fi" || networkIssue(msg) ||
         msg=="Connecting Wi-Fi" || msg=="Syncing clock";
     player.completed=completed;
     player.issue=msg;
@@ -174,7 +177,9 @@ struct Reply {
     std::string body;
     int wait = 0;
     size_t limit=262144;
-    bool overflow = false, reused = false;
+    bool overflow=false, opened=false;
+    uint64_t started=0;
+    int firstHeader=-1, bytes=0;
 };
 // Only the Spotify worker owns this connection. The CDN and login use isolated clients.
 esp_http_client_handle_t apiClient=nullptr;
@@ -205,7 +210,11 @@ int requestOnce(const std::string& path, esp_http_client_method_t method, Json& 
     conf.user_data = &reply;
     conf.event_handler = [](esp_http_client_event_t* e) -> esp_err_t {
         auto& r = *static_cast<Reply*>(e->user_data);
+        if (e->event_id == HTTP_EVENT_ON_CONNECTED) r.opened=true;
+        if (e->event_id == HTTP_EVENT_ON_HEADER && r.firstHeader<0)
+            r.firstHeader=int(millis_now()-r.started);
         if (e->event_id == HTTP_EVENT_ON_DATA) {
+            r.bytes+=e->data_len;
             if (r.body.size()+e->data_len > r.limit) r.overflow = true;
             else r.body.append(static_cast<char*>(e->data), e->data_len);
         }
@@ -216,20 +225,25 @@ int requestOnce(const std::string& path, esp_http_client_method_t method, Json& 
     if (api && apiClient && (millis_now()-lastUse>timing::keepAlive ||
         esp_http_client_set_url(apiClient,url.c_str())!=ESP_OK ||
         esp_http_client_set_method(apiClient,method)!=ESP_OK)) closeApi();
-    reply.reused=api && apiClient;
-    auto client=reply.reused?apiClient:esp_http_client_init(&conf);
+    bool cached=api && apiClient;
+    auto client=cached?apiClient:esp_http_client_init(&conf);
     if (!client) return -1;
     if (!auth && !image) esp_http_client_set_header(client, "Authorization", bearer.c_str());
     if (body) {
         esp_http_client_set_header(client, "Content-Type", auth?"application/x-www-form-urlencoded":"application/json");
         esp_http_client_set_post_field(client, body, strlen(body));
     }
-    auto started=millis_now();
+    reply.started=millis_now();
     auto err = esp_http_client_perform(client);
+    int socketError=err==ESP_OK?0:esp_http_client_get_errno(client);
     int status = err == ESP_OK ? esp_http_client_get_status_code(client) : -1;
     const char* kind=auth?"token":image?"art":method!=HTTP_METHOD_GET?"command":
         path=="/player"?"poll":path=="/player/devices"?"devices":path=="/player/queue"?"upcoming":"library";
-    traceEvent(kind,err==ESP_OK?status:-int(err),millis_now()-started);
+    auto elapsed=millis_now()-reply.started;
+    // A cached HTTP client can still establish a new TCP connection.
+    if (api) traceEvent(!cached?"fresh":reply.opened?"reconnected":"reused",reply.firstHeader,reply.bytes);
+    if (err!=ESP_OK) traceEvent(image?"art-socket":"socket",socketError,int(err));
+    traceEvent(kind,err==ESP_OK?status:-int(err),elapsed);
     if (api && err==ESP_OK && status>=200 && status<300) {
         apiClient=client;
         lastUse=millis_now();
@@ -240,6 +254,7 @@ int requestOnce(const std::string& path, esp_http_client_method_t method, Json& 
         if (api) apiClient=nullptr;
     }
     if (reply.overflow) return -2;
+    if (err==ESP_ERR_HTTP_EAGAIN || err==ESP_ERR_HTTP_READ_TIMEOUT) return timing::readTimeout;
     if (image) {
         if (status==200) {
             if (target) return decodeCover(reply.body,*target)?200:-3;
@@ -261,20 +276,22 @@ int requestOnce(const std::string& path, esp_http_client_method_t method, Json& 
 }
 
 int http(const string& path,esp_http_client_method_t method,Json& result,
-         const char* body=nullptr,bool auth=false) {
+         const char* body=nullptr,bool auth=false,uint64_t deadline=0) {
     auto epoch=generation.load();
-    auto started=millis_now();
+    if (!deadline) deadline=millis_now()+timing::browse;
     int status=requestOnce(path,method,result,body,auth);
-    // A slow read yields to the scheduler. Never replay a write.
-    if (method==HTTP_METHOD_GET && connected && epoch==generation.load() &&
-        timing::retryRead(apiReply.reused,status,millis_now()-started,jobsWaiting)) {
+    // One fresh attempt for transport failures only. Never replay a write.
+    if (connected && epoch==generation.load() && !sleeping &&
+        timing::retryRead(method==HTTP_METHOD_GET,status,millis_now(),deadline,jobsWaiting)) {
         closeApi();
+        traceEvent("retry-get",status);
         status=requestOnce(path,method,result);
     }
     return status;
 }
 
 string failure(int code) {
+    if (code==timing::readTimeout) return connected?"Request timed out":"Waiting for Wi-Fi";
     if (code==401) return "Login needs refresh";
     if (code==429) return quotaUntil==UINT64_MAX?"Spotify quota exhausted":"Spotify rate limit";
     if (code==403) return "Spotify denied access";
@@ -376,7 +393,7 @@ string thumbnail(cJSON* item,bool large=false) {
 }
 void poll() {
     Json data(nullptr,cJSON_Delete);
-    int code=http("/player",HTTP_METHOD_GET,data);
+    int code=http("/player",HTTP_METHOD_GET,data,nullptr,false,verifying?checks.deadline:0);
     if (verifying && checks.interrupted(millis_now(),!connected || sleeping || code==429 || code==401))
         stopVerification();
     if (code!=200 && code!=204) {
@@ -433,8 +450,12 @@ Listing browse(const Job& job,string* sample=nullptr) {
         collections?"/player/recently-played?limit=50":recent?"/player/recently-played?limit=8":"/tracks?limit=8";
     if (!job.content.empty()) path+=(recent?"&before=":"&offset=")+encode(job.content);
     Json data(nullptr,cJSON_Delete);
-    int code=http(path,HTTP_METHOD_GET,data);
-    if (code!=200) { out.error=failure(code); return out; }
+    int code=http(path,HTTP_METHOD_GET,data,nullptr,false,job.deadline);
+    if (code!=200) {
+        out.error=code==timing::readTimeout && connected && job.page==Page::Queue
+            ?"Queue request timed out":failure(code);
+        return out;
+    }
     if (job.page==Page::Queue) {
         auto upcoming=field(data.get(),"queue");
         if (!cJSON_IsArray(upcoming)) { out.error="Invalid queue"; return out; }
@@ -557,7 +578,7 @@ void execute(const Job& job) {
     if (!spotifyID(job.id)) { publish("Missing output"); return; }
     Json data(nullptr,cJSON_Delete);
     if (job.action==Action::Transfer) {
-        int code=http("/player/devices",HTTP_METHOD_GET,data);
+        int code=http("/player/devices",HTTP_METHOD_GET,data,nullptr,false,job.deadline);
         if (code!=200) { publish(failure(code)); return; }
         cJSON* dev=nullptr;
         string name;
@@ -640,6 +661,7 @@ void network(void*) {
     uint64_t nextPoll=0, nextConnect=0;
     bool started=false, wasOff=false, usbPowered=false, large=false;
     string command, sample;
+    constexpr int queueCheck=6;
     int check=0;
     const Page pages[]={Page::Devices,Page::Playlists,Page::Liked,Page::History};
     for (;;) {
@@ -652,6 +674,10 @@ void network(void*) {
         while (usb_serial_jtag_read_bytes(&c,1,0)==1) {
             if (c=='\n') {
                 if (command=="CHECK" && !check) { sample.clear(); check=1; }
+                if (!check && (command=="QUEUE" || command=="QUEUE-FRESH")) {
+                    if (command=="QUEUE-FRESH") closeApi();
+                    check=queueCheck;
+                }
                 if (command=="LOG") dumpEvents();
                 if (command=="STATUS") publish(player.issue);
                 command.clear();
@@ -725,7 +751,7 @@ void network(void*) {
             }
             else if (job->action==Action::Browse) {
                 auto list=browse(*job);
-                if (list.error.empty() && player.issue=="Spotify unreachable") nextPoll=0;
+                if (list.error.empty() && networkIssue(player.issue)) nextPoll=0;
                 post(listings,list);
             }
             else if (job->action==Action::Refresh) nextPoll=0;
@@ -742,10 +768,11 @@ void network(void*) {
                 check=0;
                 continue;
             }
-            auto result=browse({Action::Browse,{},0,{},pages[check-1]},&sample);
+            auto page=check==queueCheck?Page::Queue:pages[check-1];
+            auto result=browse({Action::Browse,{},0,{},page},&sample);
             auto count=std::count_if(result.rows.begin(),result.rows.end(),[](auto& r){return r.enabled;});
             usb("CHECK "+std::to_string(check)+" "+(result.error.empty()?std::to_string(count):result.error)+"\n");
-            ++check;
+            check=check==queueCheck?0:check+1;
             continue;
         }
         if (large!=artworkView.load()) {
@@ -765,7 +792,7 @@ void network(void*) {
             if (esp_wifi_sta_get_ap_info(&ap)==ESP_OK) traceEvent("rssi",ap.rssi);
             auto startedAt=millis_now();
             poll();
-            if (player.issue=="Spotify unreachable") {
+            if (networkIssue(player.issue)) {
                 failures=std::min(failures+1,4);
                 nextPoll=millis_now()+(1000ULL<<failures);
             } else {

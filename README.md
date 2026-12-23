@@ -71,7 +71,10 @@ Setup reads the current Wi-Fi network and passphrase from NetworkManager and sen
 ## Diagnostics
 
 - `python3 tools/board.py library` checks device and library access and thumbnail decoding without starting playback.
+- `python3 tools/board.py queue` reads the queue twice, first with a fresh connection and then allowing reuse. It does not change playback.
 - `python3 tools/board.py logs` reads the most recent 768 events from RAM. Capture logs before resetting the board. Battery events show charge percentage and millivolts.
+
+For Spotify API calls, the event before the request result shows the connection (`fresh`, `reused` or `reconnected`), milliseconds to the first response header (−1 if absent), and body bytes received. A `socket` event records the socket error and ESP-IDF error on failure. A `retry-get` event marks the single automatic retry on a new connection. Playback commands are never replayed.
 
 ## Source
 

@@ -27,11 +27,16 @@ int main() {
     }
     assert(nextPlaybackPoll(1000,1500)==5000);
     assert(nextPlaybackPoll(1000,7000)==11000);
-    assert(timing::retryRead(true,-1,50,false));
-    assert(!timing::retryRead(false,-1,50,false));
-    assert(!timing::retryRead(true,-1,5500,false));
-    assert(!timing::retryRead(true,-1,50,true));
-    assert(!timing::retryRead(true,429,50,false));
+    using timing::retryRead;
+    assert(retryRead(true,timing::transportError,50,15000,false));
+    assert(retryRead(true,timing::readTimeout,6245,15000,false));
+    assert(retryRead(true,0,9500,15000,false));
+    assert(!retryRead(true,timing::readTimeout,9501,15000,false));
+    assert(!retryRead(true,timing::readTimeout,16000,15000,false));
+    assert(!retryRead(true,timing::transportError,50,15000,true));
+    assert(!retryRead(false,timing::readTimeout,50,15000,false));
+    for (int status : {200,401,403,429,503,-2,-3})
+        assert(!retryRead(true,status,50,15000,false));
     CoverCooldown cooldown{"A",30000};
     assert(!cooldown.allows("A",29999) && cooldown.allows("A",30000));
     assert(cooldown.allows("B",1));

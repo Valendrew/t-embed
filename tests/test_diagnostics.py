@@ -16,6 +16,21 @@ class Diagnostics(unittest.TestCase):
             spec.loader.exec_module(bridge)
         self.bridge = bridge
 
+    def test_queue_check(self):
+        port = Mock()
+        port.readline.side_effect = [b"REMOTE Active", b"CHECK 6 10", b"CHECK 6 10"]
+        with redirect_stdout(io.StringIO()):
+            self.bridge.queue_check(port)
+        self.assertEqual([c.args[0] for c in port.write.call_args_list],
+                         [b"\nQUEUE-FRESH\n", b"\nQUEUE\n"])
+
+    def test_queue_failure_stops_comparison(self):
+        port = Mock()
+        port.readline.return_value = b"CHECK 6 Queue request timed out"
+        with self.assertRaisesRegex(SystemExit, "Queue read failed"):
+            self.bridge.queue_check(port)
+        port.write.assert_called_once_with(b"\nQUEUE-FRESH\n")
+
     def test_log_reader(self):
         port = Mock()
         port.readline.side_effect = [

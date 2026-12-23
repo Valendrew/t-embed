@@ -12,9 +12,11 @@ constexpr unsigned poll=4000, afterWrite=450, verify=1600, resumeLimit=20000;
 constexpr unsigned keepAlive=4500, httpTimeout=5500, artworkTimeout=4000;
 constexpr unsigned reconnect=5000, authRetry=15000, artworkRetry=30000;
 
-inline bool retryRead(bool reused, int status, uint64_t elapsed, bool waiting) {
-    // Only a quick failure on an existing socket merits an immediate second GET.
-    return reused && !waiting && elapsed<1000 && (status==-1 || status==0);
+constexpr int transportError=-1, readTimeout=-4;
+inline bool retryRead(bool get, int status, uint64_t now, uint64_t deadline, bool waiting) {
+    // Reserve a full socket timeout without extending the original job deadline.
+    return get && !waiting && (status==transportError || status==readTimeout || status==0)
+        && deadline>now && deadline-now>=httpTimeout;
 }
 }
 

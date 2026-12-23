@@ -24,6 +24,23 @@ def logs(port):
     sys.exit("Incomplete USB log")
 
 
+def queue_check(port):
+    """Compare two read-only requests without printing playback data."""
+    port.reset_input_buffer()
+    for command in (b"QUEUE-FRESH", b"QUEUE"):
+        port.write(b"\n" + command + b"\n")
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            line = port.readline().strip()
+            if line.startswith(b"CHECK "):
+                if not re.fullmatch(rb"CHECK 6 [0-9]+", line):
+                    sys.exit("Queue read failed, check the board logs")
+                print(command.decode(), "OK")
+                break
+        else:
+            sys.exit("USB queue check timed out")
+
+
 def library(port):
     port.reset_input_buffer()
     port.write(b"\nCHECK\n")
@@ -44,7 +61,7 @@ def library(port):
             else:
                 failed = True
                 reason = fields[2].decode(errors="replace")
-                safe = {"Thumbnail failed", "Spotify unreachable", "Response too large", "Invalid response",
+                safe = {"Request timed out", "Thumbnail failed", "Spotify unreachable", "Response too large", "Invalid response",
                         "Spotify denied access", "Spotify rate limit", "Login needs refresh",
                         "Waiting for Wi-Fi", "Invalid Spotify response", "Output unavailable"}
                 print(f"{label}: {reason if reason in safe else 'request failed'}", flush=True)
@@ -88,6 +105,8 @@ if __name__ == "__main__":
     with serial.Serial("/dev/remote", 115200, timeout=1, write_timeout=4) as port:
         if sys.argv[1] == "logs":
             logs(port)
+        elif sys.argv[1] == "queue":
+            queue_check(port)
         elif sys.argv[1] == "library":
             library(port)
         else:
