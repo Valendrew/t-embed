@@ -17,8 +17,8 @@ inline void simulate(App& app,uint64_t now) {
             Listing list{job.serial,{},{},{}};
             if (job.page==Page::Devices) list.rows={{"Living room","home"},{"Studio TV","tv"}};
             else if (job.page==Page::Queue && p.active)
-                list.rows={{p.title+"   /   "+p.artist,":current"},{"Paper Moons",":upcoming"},
-                           {"Northbound",":upcoming"},{"Saltwater",":upcoming"}};
+                list.rows={{p.title+"   /   "+p.artist,":current"},{"Paper Moons","spotify:track:one"},
+                           {"Northbound","spotify:track:two"},{"Saltwater","spotify:track:three"}};
             else if (job.page==Page::Queue) list.rows.clear();
             else if (job.page==Page::Playlists) list.rows={{"Quiet Keys","spotify:playlist:quiet"},
                 {"Evening mix","spotify:playlist:evening"},{"Morning mix","spotify:playlist:morning"}};

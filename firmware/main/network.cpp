@@ -443,8 +443,9 @@ Listing browse(const Job& job,string* sample=nullptr) {
             auto artists=artistNames(item);
             if (title.empty()) title="Unavailable";
             if (!artists.empty()) title+="   /   "+artists;
-            // Deliberately omit playable URIs. Preserve duplicate entries and order.
-            out.rows.emplace_back(title,current?":current":":upcoming");
+            auto uri=text(item,"uri");
+            bool playable=musicURI(uri,false) && !cJSON_IsFalse(field(item,"is_playable"));
+            out.rows.emplace_back(title,current?":current":uri,current || playable);
         };
         auto current=field(data.get(),"currently_playing");
         if (cJSON_IsObject(current)) append(current,true);

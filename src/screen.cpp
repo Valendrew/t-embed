@@ -12,7 +12,7 @@ namespace {
 using namespace dial;
 constexpr int paper=0x121518, ink=0xf2f1e9, grey=0xb0babd, accent=0xff794b, line=0x374044;
 constexpr const char* names[]={"SPOTIFY","SPOTIFY  /  MENU","PLAYBACK DEVICE","PLAYLISTS",
-    "LIKED SONGS","RECENTLY PLAYED","TRACK DETAILS","SETTINGS","QUEUE  /  CLICK REFRESH","ERASE SETUP?","LINK","OUTPUT","CHOOSE MUSIC","PLAYLISTS & ALBUMS","TRACKS","OPTIONS","TRACK DETAILS"};
+    "LIKED SONGS","RECENTLY PLAYED","TRACK DETAILS","SETTINGS","QUEUE  /  PLAY TRACK","ERASE SETUP?","LINK","OUTPUT","CHOOSE MUSIC","PLAYLISTS & ALBUMS","TRACKS","OPTIONS","TRACK DETAILS"};
 string number(int n) { return (n<10?"0":"")+std::to_string(n); }
 
 lv_obj_t* box(int x,int y,int w,int h,int color,int radius=0) {
@@ -182,7 +182,7 @@ void draw(const dial::App& a,uint64_t now) {
             string marker=exists && !icon?number(k+1):"";
             if (exists && a.page==Page::Queue) {
                 auto& key=a.rows[k].key;
-                marker=key==":current"?"NOW":key==":upcoming"?
+                marker=key==":current"?"NOW":musicURI(key,false)?
                     number(k+(a.rows.front().key==":current"?0:1)):"";
             }
             put(nums[j],marker);

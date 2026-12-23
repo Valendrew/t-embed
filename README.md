@@ -2,7 +2,7 @@
 
 A handheld Spotify Connect remote for the [LilyGO T-Embed CC1101](https://github.com/Xinyuan-LilyGO/T-Embed-CC1101). The ESP32-S3 talks directly to Spotify over Wi-Fi. Music plays on the speaker, computer or phone you select. After USB setup, the computer can stay off.
 
-![Player showing a sample track](docs/player.png) ![Main menu](docs/menu.png) ![Read-only playback queue](docs/queue.png)
+![Player showing a sample track](docs/player.png) ![Main menu](docs/menu.png) ![Playback queue](docs/queue.png)
 
 *Desktop simulator with fictional track data.*
 
@@ -20,7 +20,7 @@ The first gesture wakes a sleeping display. On battery, the screen turns off aft
 
 The remote follows the current session. When Spotify reports no session, choose an output and either ask Spotify to resume or pick music yourself. Resume depends on what Spotify can recover. If no outputs appear, open Spotify on the intended device and refresh.
 
-Browse playlists, liked songs and recent tracks, albums or playlists. Queue shows upcoming tracks in playback order. Click to refresh the list. The player checks Spotify every four seconds while awake, with separate checks after controls and backoff on network errors.
+Browse playlists, liked songs and recent tracks, albums or playlists. Queue shows upcoming tracks in playback order. Click an upcoming song to play it and return to the player. This starts the selected track individually and may change what plays next. Click NOW or the empty queue to refresh. The player checks Spotify every four seconds while awake, with separate checks after controls and backoff on network errors.
 
 ## Try it without hardware
 
@@ -76,5 +76,9 @@ Setup reads the current Wi-Fi network and passphrase from NetworkManager and sen
 ## Source
 
 The shared controls and UI live in [src](src). Board drivers, Spotify requests and diagnostics live in [firmware/main](firmware/main). Generated fonts include [Liberation](src/fonts/LICENSE) and [DejaVu](src/fonts/LICENSE-DejaVu) license notices.
+
+## License
+
+The original code is available under the [MIT License](LICENSE). Third-party fonts and libraries retain their own licenses. Spotify content, branding and API access are subject to [Spotify’s developer terms](https://developer.spotify.com/terms).
 
 Independent project. No affiliation with Spotify or LilyGO.

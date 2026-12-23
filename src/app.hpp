@@ -417,7 +417,11 @@ public:
             if (!player.trackID.empty()) page=Page::Link;
             else menu();
         } else if (page==Page::Link) page=Page::Details;
-        else if (page==Page::Queue || rows[index].key==":retry") load(now);
+        else if (rows[index].key==":retry") load(now);
+        else if (page==Page::Queue) {
+            if (rows[index].key==":current" || rows[index].key==":empty") load(now);
+            else start(startBody({rows[index]},0,false),now);
+        }
         else if (rows[index].key==":next") { cursors.push_back(next); load(now); }
         else if (rows[index].key==":prev") { cursors.pop_back(); load(now); }
         else if (page==Page::Recent) browse(index?Page::History:Page::Collections,now);
