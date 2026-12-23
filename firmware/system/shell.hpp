@@ -3,12 +3,16 @@
 #include "link.hpp"
 #include "../apps/agents/app.hpp"
 
+#include "../apps/systems/app.hpp"
 namespace dial {
-enum class Screen { Spotify, Switcher, Settings, Wifi, Agents };
+enum class Screen { Spotify, Switcher, Settings, Wifi, Agents, Systems };
 
 struct Shell {
     App spotify;
     agents::Monitor monitor;
+    systems::Data machines;
+    int machine=0;
+    bool detail=false;
     Screen screen=Screen::Spotify, previous=Screen::Spotify;
     Link network=Link::Unconfigured;
     int index=0, setting=0, battery=-1;
@@ -32,7 +36,7 @@ struct Shell {
     void switcher() {
         if (screen==Screen::Switcher) { show(previous); return; }
         previous=screen;
-        index=visible()?0:screen==Screen::Agents?2:1;
+        index=visible()?0:screen==Screen::Systems?3:screen==Screen::Agents?2:1;
         show(Screen::Switcher);
     }
     void select(bool button,bool held,uint64_t now) {
@@ -40,7 +44,10 @@ struct Shell {
             if (button) spotify.button(held,now);
             else spotify.knob(held,now);
         } else if (screen==Screen::Switcher) {
-            show(button?previous:index==2?Screen::Agents:index?Screen::Settings:Screen::Spotify);
+            show(button?previous:index==3?Screen::Systems:index==2?Screen::Agents:index?Screen::Settings:Screen::Spotify);
+        } else if (screen==Screen::Systems) {
+            if (button && !detail) switcher();
+            else detail=!detail;
         } else if (screen==Screen::Agents) {
             if (monitor.status(network==Link::Online,now)!=agents::Feed::Online) {
                 if (button) switcher();
@@ -73,7 +80,8 @@ struct Shell {
         } else if (timeoutSeconds() && now-lastInput>=1000ULL*timeoutSeconds()) asleep=true;
         if (turn) {
             if (visible()) spotify.turn(turn,now);
-            else if (screen==Screen::Switcher) index=std::clamp(index+turn,0,2);
+            else if (screen==Screen::Switcher) index=std::clamp(index+turn,0,3);
+            else if (screen==Screen::Systems) machine=std::clamp(machine+turn,0,1);
             else if (screen==Screen::Agents && monitor.status(network==Link::Online,now)==agents::Feed::Online) monitor.turn(turn);
             else if (screen==Screen::Settings) setting=std::clamp(setting+turn,0,1);
         }

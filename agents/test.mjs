@@ -211,3 +211,28 @@ test('title index, fallback, byte limits and 16 full encrypted rows', async t =>
   for (const extra of [{title:'private'},{box:'not a box'},{box:'a'.repeat(284)}])
     assert.equal((await app.send(app.writer,{sent:Date.now(),sessions:[{...row,...extra}]})).status,400);
 });
+
+test('Systems isolates both machines, Agents and the display', async t => {
+  const app = await local();
+  t.after(app.close);
+  const {send,pc,pi,reader,writer,db} = app;
+  const path = '/v1/systems';
+  const metrics = {cpu:23,ram:55,temp:-1,freeMiB:100,up:60,rxKiB:0,txKiB:4,
+                   shutdown:0,battery:80,charging:1};
+  const body = {sent:Date.now(),metrics};
+  for (const token of [reader,writer,pi])
+    assert.equal((await send(token,body,path+'/pc')).status,401);
+  assert.equal((await send(pc,body,path+'/pi')).status,401);
+  assert.equal((await send(pc,body)).status,401);
+  assert.equal((await send(pi,null,path)).status,401);
+  for (const bad of [{sent:1},{metrics:{...metrics,cpu:101}},{metrics:{...metrics,name:'private'}}])
+    assert.equal((await send(pc,{...body,...bad},path+'/pc')).status,400);
+  assert.equal((await send(pc,body,path+'/pc')).status,204);
+  assert.equal((await send(pc,body,path+'/pc')).status,409);
+  const {battery,charging,...common} = metrics;
+  assert.equal((await send(pi,{...body,metrics:{...common,power:0,bot:1}},path+'/pi')).status,204);
+  await db.prepare("UPDATE systems SET received=received-90000 WHERE host='pc'").run();
+  const data = JSON.parse((await send(reader,undefined,path)).text);
+  assert.ok(data.pc.age>=90);
+  assert.equal(data.pi.bot,1);
+});

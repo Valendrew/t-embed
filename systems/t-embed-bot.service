@@ -1,0 +1,13 @@
+[Unit]
+Description=Read only the vinted-bot heartbeat result
+After=docker.service
+
+[Service]
+Type=oneshot
+StandardOutput=truncate:/run/t-embed-bot.status
+ExecStart=/usr/bin/docker inspect --type container --format "{{.State.Running}}{{if .State.Running}} {{.State.Health.Status}}{{end}}" vinted-bot
+TimeoutStartSec=8
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX

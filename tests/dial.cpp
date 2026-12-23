@@ -16,6 +16,20 @@ App open(int entry) {
 int main() {
     {
         Shell s;
+        s.switcher();
+        s.input(3,false,false,1);
+        s.select(false,false,2);
+        assert(s.screen==Screen::Systems);
+        s.input(1,false,false,3);
+        s.select(false,false,4);
+        assert(s.machine==1 && s.detail);
+        s.select(true,false,5);
+        assert(!s.detail && s.screen==Screen::Systems);
+        s.select(true,false,6);
+        assert(s.screen==Screen::Switcher && s.index==3 && s.spotify.jobs.empty());
+    }
+    {
+        Shell s;
         auto& m=s.monitor;
         s.network=Link::Online;
         m.update(exampleAgents(1));

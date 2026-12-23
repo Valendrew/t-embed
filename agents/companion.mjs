@@ -3,8 +3,8 @@ import {createServer} from 'node:net';
 import {request} from 'node:https';
 import {StateCoordinator} from './buddy/events.js';
 
-export function exchange(origin, ca, token, body) {
-  const url = new URL(body ? '/v1/state/agents' : '/v1/state', origin);
+export function exchange(origin, ca, token, body, path) {
+  const url = new URL(path ?? (body ? '/v1/state/agents' : '/v1/state'), origin);
   return new Promise((resolve, reject) => {
     const headers = {authorization: 'Bearer ' + token};
     if (body) headers['content-type'] = 'application/json';

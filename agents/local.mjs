@@ -11,6 +11,7 @@ export async function local(limit = 120) {
   const socket = join(dir, 'events.sock');
   const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem');
   const reader = randomBytes(32).toString('hex'), writer = randomBytes(32).toString('hex');
+  const pc = randomBytes(32).toString('hex'), pi = randomBytes(32).toString('hex');
   let mf, stop;
   const cleanup = () => rmSync(dir, {recursive:true, force:true});
   process.once('exit', cleanup);
@@ -29,15 +30,16 @@ export async function local(limit = 120) {
       host: '127.0.0.1', https: true, httpsKey: readFileSync(key,'utf8'), httpsCert: ca,
       workers: [{name:'relay', modules: true, scriptPath: 'worker.js', compatibilityDate: '2026-05-01',
         ratelimits: {LIMIT:{namespace_id:'721345', simple:{limit,period:60}}},
-        d1Databases: ['DB'], bindings: {READER: reader, WRITER: writer}}]
+        d1Databases: ['DB'], bindings: {READER: reader, WRITER: writer, PC_WRITER: pc, PI_WRITER: pi}}]
     }));
     const origin = await mf.ready;
     const db = await mf.getD1Database('DB');
     await db.prepare(readFileSync('schema.sql','utf8')).run();
-    const send = (token, body) => exchange(origin, ca, token, body);
+    await db.prepare(readFileSync('systems.sql','utf8')).run();
+    const send = (token, body, path) => exchange(origin, ca, token, body, path);
     const read = async () => JSON.parse((await send(reader)).text);
     const start = async key => { stop = await companion(socket, body => send(writer, body), key); };
-    return {start, close, read, send, reader, writer, db, socket, dir, origin};
+    return {pc, pi, start, close, read, send, reader, writer, db, socket, dir, origin};
   } catch (error) {
     await close();
     throw error;

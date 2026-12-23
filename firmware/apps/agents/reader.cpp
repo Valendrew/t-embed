@@ -1,4 +1,5 @@
 #include "reader.hpp"
+#include "../systems/protocol.hpp"
 #include "protocol.hpp"
 #include "../../system/runtime.hpp"
 #include "esp_http_client.h"
@@ -11,6 +12,13 @@
 namespace dial::agents {
 namespace {
 std::mutex lock;
+systems::Data machines;
+bool newData=false;
+void postMachines(systems::Data value) {
+    std::lock_guard<std::mutex> guard(lock);
+    machines=value;
+    newData=true;
+}
 Snapshot pending;
 bool updated=false;
 void post(Snapshot value) {
@@ -74,11 +82,11 @@ bool decrypt(Session& row,const std::string& box,const std::string& aad) {
     return true;
 }
 
-Snapshot fetch() {
-    Snapshot failure{Feed::Unreachable,{},0};
+Feed request(bool system) {
     if (!client) {
         esp_http_client_config_t config{};
-        config.url=endpoint.c_str();
+        auto url=system?endpoint.substr(0,endpoint.rfind('/'))+"/systems":endpoint;
+        config.url=url.c_str();
         if (certificate.empty()) config.crt_bundle_attach=esp_crt_bundle_attach;
         else config.cert_pem=certificate.c_str();
         config.timeout_ms=certificate.empty()?4500:2500;
@@ -88,12 +96,20 @@ Snapshot fetch() {
     }
     reply={};
     if (!client || esp_http_client_set_header(client,"Authorization",authorization.c_str())!=ESP_OK ||
-        esp_http_client_perform(client)!=ESP_OK) return failure;
+        esp_http_client_perform(client)!=ESP_OK) return Feed::Unreachable;
     auto status=esp_http_client_get_status_code(client);
-    if (status==401 || status==403) failure.feed=Feed::Denied;
-    if (status!=200 || reply.overflow) return failure;
-    return parse(reply.body,millis_now(),displayKey.empty()?nullptr:decrypt);
+    if (status==401 || status==403) return Feed::Denied;
+    if (status!=200 || reply.overflow) return Feed::Unreachable;
+    return Feed::Online;
 }
+}
+
+bool receive(systems::Data& data) {
+    std::lock_guard<std::mutex> guard(lock);
+    if (!newData) return false;
+    data=machines;
+    newData=false;
+    return true;
 }
 
 bool receive(Snapshot& snapshot) {
@@ -132,6 +148,7 @@ static bool configure(const std::string& packet,bool saved) {
     candidate=cloud && !saved?packet:"";
     probe=!saved;
     deadline=millis_now()+12000;
+    postMachines({cloud?Feed::Connecting:Feed::Unpaired});
     post({Feed::Connecting,{},0});
     return true;
 }
@@ -142,6 +159,7 @@ void restore(nvs_handle_t store) {
     displayKey.clear();
     endpoint.clear(); certificate.clear(); authorization.clear(); candidate.clear();
     probe=false;
+    postMachines({});
     char packet[storedSize];
     size_t size=sizeof(packet);
     if (nvs_get_str(store,"agents",packet,&size)!=ESP_OK || !configure(packet,true)) post({});
@@ -164,15 +182,28 @@ std::string service(unsigned generation,bool ready) {
         restore(storage);
         return "AGENTS FAILED\n";
     }
-    if (seen!=generation || !ready || (!foreground && !probe)) {
+    static bool lastSystem=false;
+    bool system=systemsVisible && !probe && certificate.empty();
+    bool active=system || foreground || probe;
+    if (seen!=generation || !ready || !active || lastSystem!=system) {
+        lastSystem=system;
         seen=generation;
         closeClient();
         failures=0;
     }
-    if (!ready || (!foreground && !probe) || millis_now()<nextPoll) return {};
+    if (!ready || !active || millis_now()<nextPoll) return {};
+    auto feed=request(system);
+    if (system) {
+        auto data=feed==Feed::Online?systems::parse(reply.body,millis_now()):systems::Data{feed};
+        if (data.feed!=Feed::Online) closeClient();
+        postMachines(data);
+        nextPoll=millis_now()+15000;
+        return {};
+    }
     bool report=probe;
     probe=false;
-    auto snapshot=fetch();
+    auto snapshot=feed==Feed::Online?parse(reply.body,millis_now(),displayKey.empty()?nullptr:decrypt)
+                                    :Snapshot{feed,{},0};
     bool success=snapshot.feed==Feed::Online;
     // A bad replacement must leave the previous working reader intact.
     if (!candidate.empty()) {

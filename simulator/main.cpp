@@ -66,6 +66,9 @@ int main(int argc, char** argv) {
     shell.network=dial::Link::Online;
     remote.player=dial::demo(); shell.battery=84; shell.clock="13:30";
     shell.monitor.update(exampleAgents(1));
+    shell.machines.feed=dial::agents::Feed::Online;
+    shell.machines.hosts[0]={12,24,61,53,73471,41772,5,4,75,1};
+    shell.machines.hosts[1]={8,8,37,46,52307,269289,78,12,-1,-1,0,1};
     bool knobDown=false, buttonDown=false;
     bool running = true;
     while (running) {
@@ -121,6 +124,11 @@ int main(int argc, char** argv) {
                 };
                 save("player");
                 shell.switcher(); save("apps");
+                shell.index=3; save("apps-end");
+                shell.show(dial::Screen::Systems); save("systems");
+                shell.detail=true; save("pc");
+                shell.machine=1; save("pi");
+                shell.detail=false; shell.machines.hosts[1].age=91; save("stale");
                 shell.show(dial::Screen::Agents); save("agents");
                 shell.monitor.select(false); save("sessions");
                 shell.monitor.turn(3); save("sessions-end");

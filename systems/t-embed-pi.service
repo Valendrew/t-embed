@@ -1,0 +1,20 @@
+[Unit]
+Description=T-Embed Pi metrics
+After=network.target t-embed-bot.service
+Wants=t-embed-bot.timer
+
+[Service]
+DynamicUser=yes
+SupplementaryGroups=video
+LoadCredential=pi.json:/etc/t-embed-systems/pi.json
+ExecStart=/usr/bin/python3 -I /usr/local/lib/t-embed-systems/collector.py ${CREDENTIALS_DIRECTORY}/pi.json
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=15
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+InaccessiblePaths=-/run/docker.sock
+
+[Install]
+WantedBy=multi-user.target

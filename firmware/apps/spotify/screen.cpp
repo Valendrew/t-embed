@@ -54,6 +54,7 @@ void put(lv_obj_t* o,const string& value) {
     lv_label_set_text(o,value.c_str());
 }
 #include "../agents/view.inc"
+#include "../systems/view.inc"
 }
 void draw(const dial::Shell& shell,uint64_t now) {
     using namespace dial;
@@ -80,6 +81,11 @@ void draw(const dial::Shell& shell,uint64_t now) {
     static std::array<std::shared_ptr<Cover>,3> icons;
     int start=std::max(0,std::min(a.index-1,int(a.rows.size())-3));
     bool list=a.page!=Page::Player && a.page!=Page::Details && a.page!=Page::Link;
+    if (active==Screen::Systems) {
+        if (changed) { icons={}; shown.reset(); }
+        drawSystems(shell,status,now,changed);
+        return;
+    }
     if (active==Screen::Agents) {
         if (changed) { icons={}; shown.reset(); }
         drawAgents(shell,status,now,changed);
@@ -87,7 +93,8 @@ void draw(const dial::Shell& shell,uint64_t now) {
     }
     if (active!=Screen::Spotify) {
         bool apps=active==Screen::Switcher, help=active==Screen::Wifi;
-        int focus=apps?shell.index:shell.setting;
+        int offset=apps && shell.index==3?1:0;
+        int focus=apps?shell.index-offset:shell.setting;
         if (changed) {
             logicalText.clear();
             lv_obj_clean(lv_screen_active());
@@ -110,7 +117,7 @@ void draw(const dial::Shell& shell,uint64_t now) {
             }
             if (!apps) foot=label(13,143,294,&dial_13,grey);
         }
-        put(head,apps?"APPS":help?"SETTINGS  /  WI-FI":"SETTINGS");
+        put(head,apps?"APPS  /  "+number(shell.index+1)+" OF 04":help?"SETTINGS  /  WI-FI":"SETTINGS");
         put(info,status);
         if (help) {
             bool setup=shell.network==Link::Unconfigured;
@@ -126,8 +133,8 @@ void draw(const dial::Shell& shell,uint64_t now) {
                 auto color=lv_color_hex(j==focus?paper:ink);
                 lv_obj_set_style_text_color(nums[j],color,0);
                 lv_obj_set_style_text_color(items[j],color,0);
-                put(nums[j],number(j+1));
-                put(items[j],apps?string(j==2?"Agents":j?"Settings":"Spotify"):
+                put(nums[j],number(j+1+offset));
+                put(items[j],apps?string(j+offset==3?"Systems":j+offset==2?"Agents":j+offset?"Settings":"Spotify"):
                     j?string("Wi-Fi   ")+links[int(shell.network)]:"Timeout   "+shell.timeoutLabel());
             }
             if (!apps) put(foot,shell.saveFailed?"Timeout not saved":

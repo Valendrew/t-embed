@@ -1,9 +1,20 @@
 #include "../firmware/apps/agents/protocol.hpp"
 #include "../firmware/system/setup.hpp"
+#include "../firmware/apps/systems/protocol.hpp"
 #include <cassert>
 using namespace dial;
 
 int main() {
+    {
+        std::string pi=R"({"pi":{"cpu":5,"ram":32,"temp":48,"freeMiB":50000,"up":6200,"rxKiB":45,"txKiB":10,"shutdown":0,"bot":1,"power":0,"age":89}})";
+        auto data=systems::parse(pi,100);
+        assert(data.feed==agents::Feed::Online && data.hosts[1].bot==1);
+        assert(data.age(0,200)==-1 && data.age(1,99)==89 && data.age(1,1100)==90);
+        assert(systems::parse("{}",0).feed==agents::Feed::Online);
+        assert(systems::parse(R"({"pc":{}})",0).feed==agents::Feed::Invalid);
+        pi.replace(pi.find("bot")+5,1,"4");
+        assert(systems::parse(pi,0).feed==agents::Feed::Invalid);
+    }
     {
         using namespace agents;
         assert(cloudHost("t-embed-agents.example.workers.dev"));

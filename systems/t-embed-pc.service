@@ -1,0 +1,12 @@
+[Unit]
+Description=T-Embed PC metrics
+
+[Service]
+ExecStart=/usr/bin/python3 -I %h/.local/share/t-embed-systems/collector.py %h/.config/t-embed-systems/pc.json
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

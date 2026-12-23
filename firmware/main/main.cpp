@@ -230,6 +230,8 @@ extern "C" void app_main() {
         if (shell.refresh) { refreshPlayback=true; shell.refresh=false; }
         shell.network=dial::linkState.load();
         dial::agents::foreground=!shell.asleep && shell.screen==dial::Screen::Agents;
+        dial::agents::systemsVisible=!shell.asleep && shell.screen==dial::Screen::Systems;
+        if (dial::agents::receive(shell.machines) && dial::agents::systemsVisible) redraw=0;
         dial::agents::Snapshot snapshot;
         if (dial::agents::receive(snapshot)) {
             shell.monitor.update(std::move(snapshot));

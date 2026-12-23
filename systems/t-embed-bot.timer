@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh vinted-bot heartbeat result
+PartOf=t-embed-pi.service
+
+[Timer]
+OnActiveSec=1
+OnUnitActiveSec=30
+AccuracySec=1

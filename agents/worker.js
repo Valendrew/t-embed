@@ -1,4 +1,15 @@
-// One write-only companion and one read-only display.
+// Host identity comes from the authenticated route, never the payload.
+const bounds = {cpu:100, ram:100, temp:150, freeMiB:1e9, up:1e9,
+  rxKiB:1e9, txKiB:1e9, shutdown:1};
+
+function validMetrics(host, data) {
+  const limits = host === 'pc' ? {...bounds, battery:100, charging:1}
+                               : {...bounds, power:0xfffff, bot:3};
+  return data && Object.keys(data).length === Object.keys(limits).length &&
+    Object.entries(limits).every(([k,max]) => Number.isInteger(data[k]) &&
+      data[k] >= (k === 'shutdown' ? 0 : -1) && data[k] <= max);
+}
+
 const reply = (status, data) => new Response(data && JSON.stringify(data), {
   status, headers: {'cache-control': 'no-store', 'content-type': 'application/json'}
 });
@@ -18,9 +29,14 @@ export default {
     if (url.protocol !== 'https:' || url.search) return reply(400);
     const read = request.method === 'GET' && url.pathname === '/v1/state';
     const write = request.method === 'PUT' && url.pathname === '/v1/state/agents';
-    if (!read && !write) return reply(404);
+    const systems = request.method === 'GET' && url.pathname === '/v1/systems';
+    const host = request.method === 'PUT' && /^\/v1\/systems\/(pc|pi)$/.exec(url.pathname)?.[1];
+    if (!systems && !host && !read && !write) return reply(404);
 
-    const key = read ? env.READER : env.WRITER;
+    const key = read || systems ? env.READER : host === 'pc' ? env.PC_WRITER :
+      host === 'pi' ? env.PI_WRITER : env.WRITER;
+    const roles = [env.READER, env.WRITER, env.PC_WRITER, env.PI_WRITER].filter(Boolean);
+    if (new Set(roles).size !== roles.length) return reply(503);
     if (env.READER === env.WRITER || !/^[a-f0-9]{64}$/.test(key)) return reply(503);
     const encoder = new TextEncoder();
     const actual = encoder.encode(request.headers.get('authorization') ?? '');
@@ -29,9 +45,16 @@ export default {
       return reply(401);
 
     // Limit authenticated requests before touching D1. Never use a secret as a bucket key.
-    if (!(await env.LIMIT.limit({key: read ? 'display' : 'companion'})).success)
+    if (!(await env.LIMIT.limit({key: host || (read || systems ? 'display' : 'companion')})).success)
       return reply(429);
     const now = Date.now();
+    if (systems) {
+      const {results} = await env.DB.prepare('SELECT host,received,metrics FROM systems').all();
+      const data = {};
+      for (const row of results)
+        data[row.host] = {...JSON.parse(row.metrics), age:Math.max(0, Math.floor((now-row.received)/1000))};
+      return reply(200,data);
+    }
     if (read) {
       const row = await env.DB.prepare("SELECT received, sessions FROM snapshots WHERE source='agents'").first();
       if (!row) return reply(200, {status: 'unknown', sessions: []});
@@ -44,6 +67,17 @@ export default {
     const length = Number(request.headers.get('content-length'));
     if (!length || length > 6144 || request.headers.has('content-encoding')) return reply(413);
     const body = await request.json().catch(() => null);
+    if (host) {
+      if (!body || Object.keys(body).sort().join() !== 'metrics,sent' ||
+          !Number.isSafeInteger(body.sent) || Math.abs(now-body.sent)>30000 ||
+          !validMetrics(host, body.metrics)) return reply(400);
+      const result = await env.DB.prepare(`INSERT INTO systems VALUES (?, ?, ?, ?)
+        ON CONFLICT(host) DO UPDATE SET sent=excluded.sent,received=excluded.received,
+          metrics=excluded.metrics WHERE excluded.sent > systems.sent
+          AND excluded.received >= systems.received + 1000`)
+        .bind(host,body.sent,now,JSON.stringify(body.metrics)).run();
+      return reply(result.meta.changes ? 204 : 409);
+    }
     if (!body || Object.keys(body).sort().join() !== 'sent,sessions'
         || !Number.isSafeInteger(body.sent) || Math.abs(now - body.sent) > 30_000
         || !Array.isArray(body.sessions) || body.sessions.length > 16
