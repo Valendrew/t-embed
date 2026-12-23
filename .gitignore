@@ -25,3 +25,8 @@ firmware/sdkconfig*
 /AGENTS.md
 /.githooks/
 /private/
+
+# Local Agent companion and Worker development
+/agents/node_modules/
+/agents/.wrangler/
+/agents/.dev.vars*

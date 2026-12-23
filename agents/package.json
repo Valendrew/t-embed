@@ -1,0 +1,12 @@
+{
+  "name": "t-embed-agents",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test.mjs",
+    "start": "node local.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261208.1"
+  }
+}

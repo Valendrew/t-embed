@@ -16,6 +16,8 @@ Hold the dial for 1.5 seconds from any awake screen to open Apps. Turn and click
 
 ## Development
 
+[Agents companion and local HTTPS relay](agents/) · host prototype, independent of board setup.
+
 [Board code](firmware/main/) · [Apps](firmware/apps/) · [Shared fonts](firmware/ui/fonts/) · [USB tools](tools/)
 
 [MIT license](LICENSE). Fonts retain their own licenses. [Spotify developer terms](https://developer.spotify.com/terms) apply to API use.

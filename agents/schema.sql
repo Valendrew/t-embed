@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS snapshots (
+  source TEXT PRIMARY KEY,
+  sent INTEGER NOT NULL,
+  received INTEGER NOT NULL,
+  sessions TEXT NOT NULL
+);
