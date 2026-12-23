@@ -12,7 +12,7 @@ namespace {
 using namespace dial;
 constexpr int paper=0x121518, ink=0xf2f1e9, grey=0xb0babd, accent=0xff794b, line=0x374044;
 constexpr const char* names[]={"SPOTIFY","SPOTIFY  /  MENU","PLAYBACK DEVICE","PLAYLISTS",
-    "LIKED SONGS","RECENTLY PLAYED","TRACK DETAILS","SETTINGS","QUEUE  /  PLAY TRACK","ERASE SETUP?","LINK","OUTPUT","CHOOSE MUSIC","PLAYLISTS & ALBUMS","TRACKS","OPTIONS","TRACK DETAILS"};
+    "LIKED SONGS","RECENTLY PLAYED","TRACK DETAILS","SPOTIFY SETTINGS","QUEUE  /  PLAY TRACK","ERASE SETUP?","LINK","OUTPUT","CHOOSE MUSIC","PLAYLISTS & ALBUMS","TRACKS","OPTIONS","TRACK DETAILS"};
 string number(int n) { return (n<10?"0":"")+std::to_string(n); }
 
 lv_obj_t* box(int x,int y,int w,int h,int color,int radius=0) {
@@ -54,9 +54,15 @@ void put(lv_obj_t* o,const string& value) {
     lv_label_set_text(o,value.c_str());
 }
 }
-void draw(const dial::App& a,uint64_t now) {
+void draw(const dial::Shell& shell,uint64_t now) {
     using namespace dial;
-    if (a.asleep) return;
+    if (shell.asleep) return;
+    auto& a=shell.spotify;
+    auto status=shell.cue(now)?string("HOLD  Apps"):shell.clock+
+        (shell.battery>=0?"   "+std::to_string(shell.battery)+"%":"");
+    static Screen active=Screen::Spotify;
+    bool changed=active!=shell.screen;
+    active=shell.screen;
     auto& p=a.player;
     static Page last=Page::Confirm;
     static lv_obj_t *canvas,*qr,*symbol,*state;
@@ -73,7 +79,57 @@ void draw(const dial::App& a,uint64_t now) {
     static std::array<std::shared_ptr<Cover>,3> icons;
     int start=std::max(0,std::min(a.index-1,int(a.rows.size())-3));
     bool list=a.page!=Page::Player && a.page!=Page::Details && a.page!=Page::Link;
-    if (!head || a.page!=last || art!=hasArt || large!=wasLarge) {
+    if (active!=Screen::Spotify) {
+        bool apps=active==Screen::Switcher, help=active==Screen::Wifi;
+        int focus=apps?shell.index:shell.setting;
+        if (changed) {
+            logicalText.clear();
+            lv_obj_clean(lv_screen_active());
+            icons={}; shown.reset();
+            head=label(13,10,188,&dial_13);
+            info=label(199,10,108,&dial_13,ink,LV_TEXT_ALIGN_RIGHT);
+            box(13,31,294,1,line);
+            if (help) {
+                items[0]=label(13,45,294,&dial_19);
+                items[1]=label(13,80,294,&dial_13);
+                items[2]=label(13,105,294,&dial_13,accent);
+            } else {
+                highlight=box(9,39,302,38,accent,4);
+                for (int j=0;j<2;++j) {
+                    nums[j]=label(18,51+j*42,29,&dial_13);
+                    items[j]=label(51,46+j*42,230,&dial_19);
+                }
+                arrow=label(284,45,16,&dial_19,paper,LV_TEXT_ALIGN_RIGHT);
+                put(arrow,"›");
+            }
+            foot=label(13,143,294,&dial_13,grey);
+        }
+        put(head,apps?"APPS":help?"SETTINGS  /  WI-FI":"SETTINGS");
+        put(info,status);
+        if (help) {
+            bool setup=shell.network==Link::Unconfigured;
+            put(items[0],setup?"Set up over USB":"Change Wi-Fi over USB");
+            put(items[1],setup?"Follow docs/setup.md on your PC":"Join the new Wi-Fi on your PC");
+            put(items[2],setup?"Login required for first setup":"python3 tools/board.py wifi");
+            put(foot,"BTN   Back");
+        } else {
+            lv_obj_set_y(highlight,39+focus*42);
+            lv_obj_set_y(arrow,45+focus*42);
+            const char* links[]={"No setup","Offline","Connecting","Online"};
+            for (int j=0;j<2;++j) {
+                auto color=lv_color_hex(j==focus?paper:ink);
+                lv_obj_set_style_text_color(nums[j],color,0);
+                lv_obj_set_style_text_color(items[j],color,0);
+                put(nums[j],number(j+1));
+                put(items[j],apps?string(j?"Settings":"Spotify"):
+                    j?string("Wi-Fi   ")+links[int(shell.network)]:"Timeout   "+shell.timeoutLabel());
+            }
+            put(foot,apps?"DIAL   Select     BTN   Back":shell.saveFailed?"Timeout not saved":
+                "Battery   "+(shell.battery<0?string("Unavailable"):std::to_string(shell.battery)+"%"));
+        }
+        return;
+    }
+    if (changed || !head || a.page!=last || art!=hasArt || large!=wasLarge) {
         logicalText.clear(); wasLarge=large;
         lv_obj_clean(lv_screen_active());
         icons={}; shown.reset(); link.clear(); hasArt=art;
@@ -139,7 +195,7 @@ void draw(const dial::App& a,uint64_t now) {
     }
     if (a.page==Page::Link) {
         put(head,"SPOTIFY");
-        put(info,"BACK");
+        put(info,shell.cue(now)?status:"BACK");
         if (link!=p.trackID) {
             link=p.trackID;
             auto url="https://open.spotify.com/track/"+link;
@@ -160,7 +216,7 @@ void draw(const dial::App& a,uint64_t now) {
                    p.playing?LV_SYMBOL_PLAY:p.active?LV_SYMBOL_PAUSE:LV_SYMBOL_STOP);
         put(state,badge=="PLAY"?"PLAYING":badge=="PAUSE"?"PAUSED":badge);
     }
-    put(info,a.clock+(a.battery>=0?"   "+std::to_string(a.battery)+"%":""));
+    put(info,status);
     if (list) {
         bool ready=!a.loading && !a.rows.empty() && a.rows[a.index].enabled;
         lv_obj_set_y(highlight,39+(a.index-start)*42);

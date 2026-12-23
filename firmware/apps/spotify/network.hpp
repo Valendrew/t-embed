@@ -1,5 +1,5 @@
 #pragma once
-#include "app.hpp"
+#include "../../system/shell.hpp"
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <esp_timer.h>
@@ -14,3 +14,5 @@ inline std::atomic<bool> readyForJob{false}, jobsWaiting{false};
 inline QueueHandle_t metadataRequests, metadataResults;
 void traceEvent(const char* event, int value=0, int detail=0);
 inline std::atomic<bool> artworkView{false};
+inline std::atomic<bool> hidden{false}, refreshPlayback{false};
+inline std::atomic<dial::Link> linkState{dial::Link::Unconfigured};

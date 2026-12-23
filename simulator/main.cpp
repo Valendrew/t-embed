@@ -10,7 +10,8 @@ LV_FONT_DECLARE(dial_13)
 LV_FONT_DECLARE(dial_19)
 LV_FONT_DECLARE(dial_27)
 
-static bool checkLabels(dial::App app, uint64_t now) {
+static bool checkLabels(dial::Shell shell, uint64_t now) {
+    auto& app=shell.spotify;
     for (auto font : {&dial_13,&dial_19,&dial_27}) {
         for (char32_t c : U"ཚེ◑कᯥམ❢꩜ᦄજ‡༦≼≽༅𑿗◈𑿠ಌ𓁹᯼") {
             if (!c) break;
@@ -22,7 +23,7 @@ static bool checkLabels(dial::App app, uint64_t now) {
         }
     }
     app.player.title="A long title with enough text to exceed the default ten second loop";
-    draw(app,now);
+    draw(shell,now);
     lv_obj_update_layout(lv_screen_active());
     auto screen=lv_screen_active();
     for (uint32_t i=0;i<lv_obj_get_child_count(screen);++i) {
@@ -59,9 +60,11 @@ int main(int argc, char** argv) {
     auto display = lv_display_create(320,170);
     lv_display_set_buffers(display,pixels,nullptr,sizeof pixels,LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(display,flush);
-    dial::App remote;
-    remote.player=dial::demo(); remote.battery=84; remote.clock="13:30";
-    uint64_t knobDown = 0, buttonDown = 0;
+    dial::Shell shell;
+    auto& remote=shell.spotify;
+    shell.network=dial::Link::Online;
+    remote.player=dial::demo(); shell.battery=84; shell.clock="13:30";
+    bool knobDown=false, buttonDown=false;
     bool running = true;
     while (running) {
         SDL_Event event;
@@ -70,33 +73,50 @@ int main(int argc, char** argv) {
             if (event.type == SDL_QUIT) running = false;
             if (event.type != SDL_KEYDOWN && event.type != SDL_KEYUP) continue;
             auto key = event.key.keysym.sym;
-            if (event.type == SDL_KEYUP) {
-                if (key == SDLK_RETURN) remote.knob(now-knobDown >= dial::timing::hold, now);
-                if (key == SDLK_SPACE) remote.button(now-buttonDown >= dial::timing::hold, now);
-            } else if (key == SDLK_LEFT || key == SDLK_RIGHT) {
-                remote.turn(key == SDLK_RIGHT ? 1 : -1, now);
-            } else if (!event.key.repeat) {
-                if (key == SDLK_ESCAPE) running = false;
-                if (key == SDLK_RETURN) knobDown = now;
-                if (key == SDLK_SPACE) buttonDown = now;
-                if (key == SDLK_s) remote.asleep = true;
-                if (key == SDLK_i) remote.player=dial::Player{};
-            }
+            bool down=event.type==SDL_KEYDOWN;
+            if (key==SDLK_RETURN) knobDown=down;
+            if (key==SDLK_SPACE) buttonDown=down;
+            if (down && key==SDLK_ESCAPE) running=false;
+            if (down && key==SDLK_s) { shell.asleep=true; continue; }
+            if (down && key==SDLK_i) remote.player=dial::Player{};
+            int turn=down?(key==SDLK_RIGHT)-(key==SDLK_LEFT):0;
+            shell.input(turn,knobDown,buttonDown,now);
         }
+        shell.input(0,knobDown,buttonDown,now);
         remote.tick(now);
         dial::simulate(remote,now);
-        draw(remote,now);
-        lv_timer_handler();
+        static bool blank=false;
+        if (shell.asleep) {
+            if (!blank) {
+                SDL_FillRect(SDL_GetWindowSurface(window),nullptr,0);
+                SDL_UpdateWindowSurface(window);
+            }
+        } else {
+            if (blank) lv_obj_invalidate(lv_screen_active());
+            draw(shell,now);
+            lv_timer_handler();
+        }
+        blank=shell.asleep;
         if (smoke) {
             lv_refr_now(display);
-            if (!checkLabels(remote,now)) return 4;
+            if (!checkLabels(shell,now)) return 4;
             if (argc>2) {
                 auto save=[&](const char* name) {
-                    draw(remote,now);
+                    draw(shell,now);
                     lv_refr_now(display);
                     SDL_SaveBMP(surface,(std::string(argv[2])+"/"+name+".bmp").c_str());
                 };
                 save("player");
+                shell.switcher(); save("apps");
+                shell.show(dial::Screen::Settings); save("settings");
+                shell.setting=1; shell.network=dial::Link::Offline; save("offline");
+                shell.network=dial::Link::Connecting; save("connecting");
+                shell.show(dial::Screen::Wifi); save("wifi");
+                shell.network=dial::Link::Unconfigured; save("setup");
+                shell.show(dial::Screen::Spotify);
+                auto demo=remote.player;
+                remote.player={}; save("idle");
+                remote.player=demo;
                 auto originalTitle=remote.player.title;
                 remote.player.title="ཚེ ◑ क ᯥ མ ❢ ꩜ ᦄ જ ‡";
                 save("glyphs");
@@ -125,6 +145,8 @@ int main(int argc, char** argv) {
                 auto recent=remote;
                 remote.knob(true,now); remote.turn(6,now); remote.knob(false,now);
                 dial::simulate(remote,now); save("queue");
+                remote.rows[0].label="A long queue title that extends beyond the available row"; save("long");
+                remote=recent; remote.player={}; remote.player.offline=true; remote.player.issue="Waiting for Wi-Fi"; save("disconnected");
                 remote=recent;
                 remote.knob(true,now); remote.turn(3,now); remote.knob(false,now); save("recent");
                 remote.knob(false,now); dial::simulate(remote,now); save("collections");

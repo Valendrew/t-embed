@@ -150,6 +150,7 @@ void setup_wifi() {
     auto ssid=text(config.get(),"ssid"), key=text(config.get(),"key");
     memcpy(wifi.sta.ssid,ssid.data(),ssid.size());
     memcpy(wifi.sta.password,key.data(),key.size());
+    linkState=Link::Connecting;
     publish("Connecting Wi-Fi");
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -160,9 +161,9 @@ void setup_wifi() {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
-        [](void*,esp_event_base_t,int32_t,void* data) { traceEvent("wifi-down",static_cast<wifi_event_sta_disconnected_t*>(data)->reason); connected=false; ++generation; }, nullptr));
+        [](void*,esp_event_base_t,int32_t,void* data) { traceEvent("wifi-down",static_cast<wifi_event_sta_disconnected_t*>(data)->reason); connected=false; linkState=Link::Offline; ++generation; }, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
-        [](void*,esp_event_base_t,int32_t,void*) { traceEvent("wifi-up"); connected=true; }, nullptr));
+        [](void*,esp_event_base_t,int32_t,void*) { traceEvent("wifi-up"); connected=true; linkState=Link::Online; }, nullptr));
     ESP_ERROR_CHECK(esp_wifi_start());
 }
 string encode(const string& s) {
@@ -311,13 +312,13 @@ void artwork(void*) {
         std::unique_ptr<Row> row(raw);
         Json ignored(nullptr,cJSON_Delete);
         if (row->key.empty()) {
-            if (!connected || requestOnce(row->image,HTTP_METHOD_GET,ignored,nullptr,false,true)!=200)
+            if (hidden || !connected || requestOnce(row->image,HTTP_METHOD_GET,ignored,nullptr,false,true)!=200)
                 post(imagesFailed,row->image);
             continue;
         }
         auto hit=std::find_if(cache.begin(),cache.end(),[&](const auto& c){return c->url==row->image;});
         if (hit!=cache.end()) row->art=*hit;
-        else if (connected) {
+        else if (!hidden && connected) {
             auto art=std::make_shared<Cover>();
             art->url=row->image;
             if (requestOnce(row->image,HTTP_METHOD_GET,ignored,nullptr,false,true,false,art.get())==200) {
@@ -778,11 +779,12 @@ void network(void*) {
         if (large!=artworkView.load()) {
             large=artworkView.load(); requestedImage.clear(); nextPoll=0;
         }
-        if (sleeping) { wasOff=true; continue; }
+        if (hidden) { wasOff=true; continue; }
+        if (refreshPlayback.exchange(false)) nextPoll=0;
         Row* meta=nullptr;
         if (!wasOff && millis_now()<nextPoll && xQueueReceive(metadataRequests,&meta,0)) {
             resolveRow(*meta);
-            if (meta->image.empty() || !xQueueSend(images,&meta,0))
+            if (hidden || meta->image.empty() || !xQueueSend(images,&meta,0))
                 xQueueSend(metadataResults,&meta,portMAX_DELAY);
             continue;
         }
@@ -810,7 +812,7 @@ void network(void*) {
             delete failed;
         }
         if (player.image.empty()) requestedImage.clear();
-        else if (player.image!=requestedImage && coverCooldown.allows(player.image,millis_now())) {
+        else if (!hidden && player.image!=requestedImage && coverCooldown.allows(player.image,millis_now())) {
             auto image=new Row;
             image->image=player.image;
             if (xQueueSend(images,&image,0)) requestedImage=player.image;

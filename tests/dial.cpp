@@ -1,4 +1,5 @@
 #include "demo.hpp"
+#include "../firmware/system/shell.hpp"
 #include <cassert>
 using namespace dial;
 
@@ -118,9 +119,9 @@ int main() {
     simulate(devices,3); devices.turn(1,4); devices.knob(false,5);
     assert(devices.jobs.front().action==Action::Transfer && devices.jobs.front().id=="tv");
     auto settings=open(5);
-    settings.turn(4,3); settings.knob(false,4); settings.knob(false,5);
+    settings.turn(3,3); settings.knob(false,4); settings.knob(false,5);
     assert(settings.page==Page::Settings && settings.jobs.empty());
-    settings.turn(4,6); settings.knob(false,7); settings.turn(1,8); settings.knob(false,9);
+    settings.turn(3,6); settings.knob(false,7); settings.turn(1,8); settings.knob(false,9);
     assert(settings.jobs.front().action==Action::Erase);
     App control;
     control.player=demo();
@@ -130,8 +131,7 @@ int main() {
     control.turn(1,150);
     auto changed=demo(); changed.id="tv"; control.update(changed); control.tick(500);
     assert(control.jobs.empty());
-    control.asleep=true; control.knob(false,530); assert(control.jobs.empty());
-    control.asleep=true; control.button(false,600); control.button(false,610);
+    control.button(false,610);
     assert(control.jobs.size()==1 && control.jobs[0].action==Action::Next && control.jobs[0].deadline==5610);
     control.button(true,1300); assert(control.jobs.back().action==Action::Previous);
     assert(!spotifyID("a&device_id=tv"));
@@ -203,7 +203,7 @@ int main() {
     simulate(pick,6); pick.turn(1,7); pick.knob(false,8);
     assert(pick.jobs.front().id=="tv" && pick.jobs.front().content==R"({"context_uri":"spotify:playlist:quiet"})");
     auto view=open(5);
-    view.turn(2,1); view.knob(false,2);
+    view.turn(1,1); view.knob(false,2);
     assert(view.artworkView && view.jobs.empty());
     view.knob(false,3); assert(!view.artworkView);
     ResumeChecks check;
@@ -225,10 +225,41 @@ int main() {
     assert(check.observe(true,false,false)==ResumeChecks::Inactive);
     check={};
     assert(check.observe(true,true,true)==ResumeChecks::Changed);
-    auto pref=open(5);
-    assert(pref.timeoutSeconds()==60);
-    pref.turn(1,5); pref.knob(false,6); assert(pref.timeoutSeconds()==120);
-    pref.knob(false,7); pref.knob(false,8); assert(pref.timeoutSeconds()==0);
+    for (int duration:{599,600,1499,1500}) {
+        Shell s;
+        s.spotify.player=demo();
+        s.input(0,true,false,1);
+        s.input(0,false,false,1+duration);
+        assert((s.screen==Screen::Switcher)==(duration>=1500));
+        assert((s.spotify.page==Page::Menu)==(duration>=600 && duration<1500));
+        assert(s.spotify.jobs.empty()==(duration>=600));
+    }
+    Shell s;
+    s.restore(255); assert(s.timeoutSeconds()==60);
+    s.input(0,false,false,60000,true); assert(!s.asleep);
+    s.input(0,false,false,120000); assert(s.asleep);
+    s.input(0,true,false,120010); assert(s.visible());
+    s.input(0,true,false,122000); s.input(0,false,false,122001);
+    assert(s.visible() && s.spotify.jobs.empty());
+    s.spotify=open(1);
+    s.input(0,true,false,122010); assert(s.cue(122610));
+    s.input(0,true,false,123510); s.input(0,false,false,123511);
+    assert(s.screen==Screen::Switcher);
+    s.input(1,true,false,123520); s.input(0,false,false,123521);
+    assert(s.screen==Screen::Settings);
+    simulate(s.spotify,123522);
+    assert(!s.spotify.loading && !s.spotify.rows.empty());
+    s.saveTimeout=[](uint8_t){return false;};
+    s.select(false,false,123523); assert(s.saveFailed && s.timeoutSeconds()==60);
+    static uint8_t persisted;
+    s.saveTimeout=[](uint8_t n){persisted=n; return true;};
+    s.select(false,false,123524);
+    Shell reboot; reboot.restore(persisted); assert(reboot.timeoutSeconds()==120);
+    s.refresh=false; s.switcher(); s.input(-1,true,false,123530); s.input(0,false,false,123531);
+    assert(s.visible() && s.refresh && s.spotify.page==Page::Playlists);
+    s.spotify=App{}; s.spotify.player=demo();
+    s.input(0,false,true,123540); s.input(0,false,false,125540);
+    assert(s.spotify.jobs.back().action==Action::Previous);
 
     // Navigating to the first album while its neighbour is still loading
     // must not strand that neighbour in the disabled state on Back.

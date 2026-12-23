@@ -200,11 +200,11 @@ class App {
         clearChoice(); saved.clear();
         page=Page::Menu; index=menuPos; loading=false; ++serial;
         rows={{"Playback device",{}},{"Playlists",{}},{"Liked Songs",{}},
-              {"Recently played",{}},{"Track details",{}},{"Settings",{}},{"Queue",{}}};
+              {"Recently played",{}},{"Track details",{}},{"Spotify settings",{}},{"Queue",{}}};
     }
     void settings() {
         page=Page::Settings; index=0;
-        rows={{"Refresh playback",{}},{string("Screen timeout   ")+timeoutLabel(),{}},
+        rows={{"Refresh playback",{}},
               {artworkView?"Player view   Artwork":"Player view   Classic",{}},
               {"Login   "+std::to_string(player.days)+" days",{}},{"Erase login & Wi-Fi",{}}};
     }
@@ -212,19 +212,10 @@ class App {
 public:
     Player player;
     Page page=Page::Player;
-    bool loading=false, asleep=false, artworkView=false;
+    bool loading=false, artworkView=false;
     uint64_t loadAt=0;
     unsigned expired=0;
-    int timeoutIndex=2;
     string targetName;
-    int timeoutSeconds() const {
-        constexpr int values[]={15,30,60,120,300,0};
-        return values[timeoutIndex];
-    }
-    string timeoutLabel() const {
-        int n=timeoutSeconds();
-        return !n?"Off":n<60?std::to_string(n)+" sec":std::to_string(n/60)+" min";
-    }
     string heading() const {
         if (page==Page::Choice || page==Page::Music) return targetName;
         if (page==Page::Options && source==Page::Collections) return selection.label;
@@ -249,8 +240,8 @@ public:
             }
         }
     }
-    int index=0, battery=-1;
-    string clock, next;
+    int index=0;
+    string next;
     std::shared_ptr<Cover> cover;
     std::vector<Row> rows;
     std::deque<Job> jobs;
@@ -339,12 +330,7 @@ public:
             }
         }
     }
-    void wake() {
-        asleep=false;
-        if (!waitingResume) home();
-    }
     void turn(int steps,uint64_t now) {
-        if (asleep) { wake(); return; }
         if (page!=Page::Player) {
             if (!rows.empty()) index=std::clamp(index+steps,0,int(rows.size())-1);
         } else if (!player.active) tell("Nothing playing",now);
@@ -356,7 +342,6 @@ public:
         }
     }
     void button(bool held,uint64_t now) {
-        if (asleep) { wake(); return; }
         if (page==Page::Player) {
             if (!player.active) tell("Nothing playing",now);
             else push({held?Action::Previous:Action::Next,player.id,0,{}},now);
@@ -369,7 +354,6 @@ public:
         else menu();
     }
     void knob(bool held,uint64_t now) {
-        if (asleep) { wake(); return; }
         if (held) {
             if (page==Page::Player) { flush(now); menu(); }
             else home();
@@ -407,9 +391,8 @@ public:
             } else { cursors={""}; load(now); }
         } else if (page==Page::Settings) {
             if (index==0) { push({Action::Refresh,{},0,{}},now); home(); }
-            else if (index==1) { timeoutIndex=(timeoutIndex+1)%6; settings(); index=1; }
-            else if (index==2) { artworkView=!artworkView; settings(); index=2; }
-            else if (index==4) { page=Page::Confirm; rows={{"Cancel",{}},{"Erase & restart",{}}}; index=0; }
+            else if (index==1) { artworkView=!artworkView; settings(); index=1; }
+            else if (index==3) { page=Page::Confirm; rows={{"Cancel",{}},{"Erase & restart",{}}}; index=0; }
         } else if (page==Page::Confirm) {
             if (index==1) push({Action::Erase,{},0,{}},now);
             settings();

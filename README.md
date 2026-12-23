@@ -6,6 +6,8 @@ Firmware for the [LilyGO T-Embed CC1101](https://github.com/Xinyuan-LilyGO/T-Emb
 
 [Spotify](firmware/apps/spotify/) is the first app. The board boots straight into it.
 Use the dial to control playback, browse playlists and choose where music plays.
+Hold the dial for 1.5 seconds from any awake screen to open Apps. Turn and click to select Spotify or Settings. The button goes back. Settings shows battery and Wi-Fi status. Click Timeout to cycle the saved display timeout. USB keeps the display awake.
+
 
 ## Get started
 

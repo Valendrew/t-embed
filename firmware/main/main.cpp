@@ -3,6 +3,7 @@
 #include <ctime>
 #include <cstring>
 #include "network.hpp"
+#include "nvs_flash.h"
 #include "esp_pm.h"
 #include "esp_system.h"
 #include "screen.hpp"
@@ -107,18 +108,21 @@ int batteryMillivolts() { return gaugeWord(0x08,6000); }
 struct Key {
     gpio_num_t pin;
     bool raw = false, down = false;
-    uint64_t changed = 0, pressed = 0;
-    int release(uint64_t now) {
+    uint64_t changed = 0;
+    bool read(uint64_t now) {
         bool level = !gpio_get_level(pin);
         if (raw != level) { raw = level; changed = now; }
         if (raw != down && now - changed >= dial::timing::debounce) {
             down = raw;
-            if (down) pressed = now;
-            else return now - pressed >= dial::timing::hold ? 2 : 1;
         }
-        return 0;
+        return down;
     }
 };
+
+nvs_handle_t preferences;
+bool saveTimeout(uint8_t n) {
+    return nvs_set_u8(preferences,"timeout",n)==ESP_OK && nvs_commit(preferences)==ESP_OK;
+}
 
 pcnt_unit_handle_t encoder;
 void initEncoder() {
@@ -181,47 +185,52 @@ extern "C" void app_main() {
     metadataRequests=xQueueCreate(1,sizeof(dial::Row*));
     metadataResults=xQueueCreate(1,sizeof(dial::Row*));
     bool fetching=false;
-    dial::App app;
+    dial::Shell shell;
+    auto& app=shell.spotify;
+    uint8_t timeout;
+    if (nvs_flash_init()==ESP_OK && nvs_open("system",NVS_READWRITE,&preferences)==ESP_OK &&
+        nvs_get_u8(preferences,"timeout",&timeout)==ESP_OK) shell.restore(timeout);
+    shell.saveTimeout=saveTimeout;
     Key knob{GPIO_NUM_0}, button{GPIO_NUM_6};
     setenv("TZ","CET-1CEST,M3.5.0,M10.5.0/3",1);
     tzset();
     xTaskCreate(network,"spotify",20480,nullptr,4,nullptr);
-    uint64_t redraw=0, gaugeAt=0, lastInput=millis_now();
+    uint64_t redraw=0, gaugeAt=0;
+    shell.lastInput=millis_now();
     while (true) {
         auto now=millis_now();
         dial::Player* player;
         if (xQueueReceive(updates,&player,0)) {
             app.update(std::move(*player)); delete player;
-            redraw=0;
+            if (shell.visible()) redraw=0;
         }
         dial::Cover* cover;
         if (xQueueReceive(covers,&cover,0)) {
-            if (cover->url==app.player.image) { app.cover.reset(cover); redraw=0; }
+            if (cover->url==app.player.image) { app.cover.reset(cover); if (shell.visible()) redraw=0; }
             else delete cover;
         }
         dial::Listing* list;
         if (xQueueReceive(listings,&list,0)) {
             app.result(std::move(*list),now); delete list;
-            redraw=0;
+            if (shell.visible()) redraw=0;
         }
         dial::Row* metadata=nullptr;
         if (xQueueReceive(metadataResults,&metadata,0)) {
-            app.metadata(*metadata); delete metadata; fetching=false; redraw=0;
+            app.metadata(*metadata); delete metadata; fetching=false; if (shell.visible()) redraw=0;
         }
-        int turn=rotation(), click=knob.release(now), press=button.release(now);
-        if (turn || click || press) {
-            lastInput=now;
-            if (turn) app.turn(turn,now);
-            if (click) app.knob(click==2,now);
-            if (press) app.button(press==2,now);
-            redraw=0;
-        }
+        int turn=rotation();
+        bool knobDown=knob.read(now), buttonDown=button.read(now);
+        bool changed=turn || knobDown!=shell.dial.down || buttonDown!=shell.side.down;
+        auto previous=shell.screen;
+        shell.input(turn,knobDown,buttonDown,now,usb_serial_jtag_is_connected());
+        if (changed || previous!=shell.screen) redraw=0;
         artworkView=app.artworkView;
-        if (usb_serial_jtag_is_connected()) { lastInput=now; app.asleep=false; }
-        if (app.timeoutSeconds() && now-lastInput>=1000ULL*app.timeoutSeconds()) app.asleep=true;
-        if (sleeping.exchange(app.asleep)!=app.asleep) {
-            traceEvent(app.asleep?"sleep":"wake",battery());
-            if (app.asleep) {
+        hidden=!shell.visible();
+        if (shell.refresh) { refreshPlayback=true; shell.refresh=false; }
+        shell.network=linkState.load();
+        if (sleeping.exchange(shell.asleep)!=shell.asleep) {
+            traceEvent(shell.asleep?"sleep":"wake",battery());
+            if (shell.asleep) {
                 output(GPIO_NUM_21,0);
                 ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel,false));
                 ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(handle,0x10,nullptr,0)); // ST7789 SLPIN
@@ -237,7 +246,7 @@ extern "C" void app_main() {
         auto before=app.expired;
         app.tick(now);
         if (before!=app.expired) traceEvent("expired",app.expired-before);
-        if (!fetching && !app.asleep && app.jobs.empty()) {
+        if (!fetching && shell.visible() && app.jobs.empty()) {
             if (auto row=app.visibleMetadata()) {
                 auto copy=new dial::Row(*row);
                 if (xQueueSend(metadataRequests,&copy,0)) { fetching=true; row->fetched=true; }
@@ -249,10 +258,10 @@ extern "C" void app_main() {
             if (!xQueueSend(requests,&job,0)) delete job;
         }
         jobsWaiting=!app.jobs.empty();
-        if (!app.asleep && now>=redraw) {
+        if (!shell.asleep && now>=redraw) {
             if (now>=gaugeAt) {
-                app.battery=battery();
-                traceEvent("battery",app.battery,batteryMillivolts());
+                shell.battery=battery();
+                traceEvent("battery",shell.battery,batteryMillivolts());
                 gaugeAt=now+30000;
             }
             auto epoch=time(nullptr);
@@ -260,12 +269,12 @@ extern "C" void app_main() {
                 struct tm local{};
                 localtime_r(&epoch,&local);
                 char buf[12]; strftime(buf,sizeof buf,"%H:%M",&local);
-                app.clock=buf;
+                shell.clock=buf;
             }
-            draw(app,now);
+            draw(shell,now);
             redraw=now+200;
         }
-        if (!app.asleep) lv_timer_handler();
-        vTaskDelay(pdMS_TO_TICKS(app.asleep?20:2));
+        if (!shell.asleep) lv_timer_handler();
+        vTaskDelay(pdMS_TO_TICKS(shell.asleep?20:2));
     }
 }

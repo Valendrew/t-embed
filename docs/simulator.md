@@ -10,4 +10,4 @@ python3 -m unittest discover -s tests
 ./build/remote
 ```
 
-Use Left and Right for the dial, Enter for a dial click and Space for the button. Hold for 600 ms to trigger a long press. Press I for idle, S for sleep and Esc to quit. No Spotify login is required.
+Use Left and Right for the dial, Enter for a dial click and Space for the button. Release after 600 ms for a long press. Hold Enter for 1.5 seconds to open Apps. Select Settings to cycle the timeout or view Wi-Fi instructions. The simulator keeps changes only until exit. Press I for idle, S for sleep and Esc to quit. No Spotify login is required.
