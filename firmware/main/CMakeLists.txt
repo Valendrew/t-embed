@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.cpp" "../apps/spotify/network.cpp" "../apps/spotify/screen.cpp"
+idf_component_register(SRCS "main.cpp" "../apps/agents/reader.cpp" "../apps/spotify/network.cpp" "../apps/spotify/screen.cpp"
     "../ui/fonts/rtl_13.c" "../ui/fonts/rtl_19.c" "../ui/fonts/rtl_27.c"
     "../ui/fonts/dial_13.c" "../ui/fonts/dial_19.c" "../ui/fonts/dial_27.c"
     INCLUDE_DIRS "." "../apps/spotify"

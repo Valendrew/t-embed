@@ -1,8 +1,27 @@
+#include "../firmware/apps/agents/protocol.hpp"
 #include "../firmware/system/setup.hpp"
 #include <cassert>
 using namespace dial;
 
 int main() {
+    {
+        using namespace agents;
+        auto read=[](std::string rows) {
+            return parse(R"({"ageMs":50,"status":"online","sessions":[)"+rows+"]}",100);
+        };
+        std::string first=R"({"id":"0123456789abcdef","agent":"codex","state":"working"})";
+        auto data=read(first+R"(,{"id":"0123456789abcdee","agent":"claude","state":"attention"})");
+        assert(data.feed==Feed::Online && data.expires==90050 && data.rows.size()==2);
+        assert(data.rows[1].claude && data.rows[1].state==State::Attention);
+        assert(read(first+","+first).feed==Feed::Invalid);
+        assert(read("{}").feed==Feed::Invalid);
+        assert(read(std::string(2048,' ')).feed==Feed::Invalid);
+        assert(parse(R"({"status":"online","sessions":[]})",0).feed==Feed::Invalid);
+        assert(parse(R"({"status":"online","ageMs":90000,"sessions":[]})",0).feed==Feed::Stale);
+        assert(parse(R"({"status":"unknown","sessions":[]})",0).feed==Feed::Unknown);
+        assert(parse("invalid",0).feed==Feed::Invalid);
+    }
+
     std::string disk=R"({"ssid":"old","key":"previous","refresh":"first","client":"demo","authorized":1750000000,"favorites":[{"name":"mix"}],"future":{"flag":true}})";
     const std::string packet=R"({"ssid":"new","key":"candidate"})";
     Json setup(nullptr,cJSON_Delete);

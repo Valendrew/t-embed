@@ -53,6 +53,7 @@ void put(lv_obj_t* o,const string& value) {
     logicalText[o]=value;
     lv_label_set_text(o,value.c_str());
 }
+#include "../agents/view.inc"
 }
 void draw(const dial::Shell& shell,uint64_t now) {
     using namespace dial;
@@ -79,6 +80,11 @@ void draw(const dial::Shell& shell,uint64_t now) {
     static std::array<std::shared_ptr<Cover>,3> icons;
     int start=std::max(0,std::min(a.index-1,int(a.rows.size())-3));
     bool list=a.page!=Page::Player && a.page!=Page::Details && a.page!=Page::Link;
+    if (active==Screen::Agents) {
+        if (changed) { icons={}; shown.reset(); }
+        drawAgents(shell,status,now,changed);
+        return;
+    }
     if (active!=Screen::Spotify) {
         bool apps=active==Screen::Switcher, help=active==Screen::Wifi;
         int focus=apps?shell.index:shell.setting;
@@ -95,14 +101,14 @@ void draw(const dial::Shell& shell,uint64_t now) {
                 items[2]=label(13,105,294,&dial_13,accent);
             } else {
                 highlight=box(9,39,302,38,accent,4);
-                for (int j=0;j<2;++j) {
+                for (int j=0;j<(apps?3:2);++j) {
                     nums[j]=label(18,51+j*42,29,&dial_13);
                     items[j]=label(51,46+j*42,230,&dial_19);
                 }
                 arrow=label(284,45,16,&dial_19,paper,LV_TEXT_ALIGN_RIGHT);
                 put(arrow,"›");
             }
-            foot=label(13,143,294,&dial_13,grey);
+            if (!apps) foot=label(13,143,294,&dial_13,grey);
         }
         put(head,apps?"APPS":help?"SETTINGS  /  WI-FI":"SETTINGS");
         put(info,status);
@@ -116,15 +122,15 @@ void draw(const dial::Shell& shell,uint64_t now) {
             lv_obj_set_y(highlight,39+focus*42);
             lv_obj_set_y(arrow,45+focus*42);
             const char* links[]={"No setup","Offline","Connecting","Online"};
-            for (int j=0;j<2;++j) {
+            for (int j=0;j<(apps?3:2);++j) {
                 auto color=lv_color_hex(j==focus?paper:ink);
                 lv_obj_set_style_text_color(nums[j],color,0);
                 lv_obj_set_style_text_color(items[j],color,0);
                 put(nums[j],number(j+1));
-                put(items[j],apps?string(j?"Settings":"Spotify"):
+                put(items[j],apps?string(j==2?"Agents":j?"Settings":"Spotify"):
                     j?string("Wi-Fi   ")+links[int(shell.network)]:"Timeout   "+shell.timeoutLabel());
             }
-            put(foot,apps?"DIAL   Select     BTN   Back":shell.saveFailed?"Timeout not saved":
+            if (!apps) put(foot,shell.saveFailed?"Timeout not saved":
                 "Battery   "+(shell.battery<0?string("Unavailable"):std::to_string(shell.battery)+"%"));
         }
         return;

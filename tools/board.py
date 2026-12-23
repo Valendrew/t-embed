@@ -95,7 +95,7 @@ def docker(device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["login", "check", "identify", "flash", "setup", "wifi", "status", "library", "queue", "logs"])
+    parser.add_argument("action", choices=["login", "check", "identify", "flash", "setup", "wifi", "agents", "status", "library", "queue", "logs"])
     parser.add_argument("--favorite", nargs=2, action="append", metavar=("NAME","PLAYLIST_URL"))
     args = parser.parse_args()
     if args.action == "login":
@@ -119,6 +119,10 @@ def main():
         packet = b""
         if args.action == "setup":
             packet = credentials(args.favorite)
+        elif args.action == "agents":
+            packet = sys.stdin.buffer.readline(1026)
+            if len(packet) > 1025 or not packet.endswith(b"\n"):
+                raise CheckError("invalid pairing packet")
         elif args.action == "wifi":
             packet = wifi_packet()
         subprocess.run(docker(device) + ["-v", f"{ROOT}/tools/board_serial.py:/usb.py:ro",

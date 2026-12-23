@@ -1,4 +1,5 @@
 #include "network.hpp"
+#include "../agents/reader.hpp"
 #include "cover.hpp"
 #include "driver/usb_serial_jtag.h"
 #include "esp_crt_bundle.h"
@@ -643,6 +644,9 @@ void network(void*) {
         if (apiClient && millis_now()-lastUse>timing::keepAlive) closeApi();
         while (usb_serial_jtag_read_bytes(&c,1,0)==1) {
             if (c=='\n') {
+                if (command=="AGENTS?") usb("AGENTS READY\n");
+                if (command.rfind("AGENTS ",0)==0)
+                    usb(agents::pair(command.substr(7))?"AGENTS OK\n":"AGENTS INVALID\n");
                 if (command=="WIFI?") usb("WIFI READY\n");
                 if (command.rfind("WIFI ",0)==0) {
                     closeApi();
@@ -658,7 +662,7 @@ void network(void*) {
                 if (command=="LOG") dumpEvents();
                 if (command=="STATUS") publish(player.issue);
                 command.clear();
-            } else if (command.size()<774) command+=c;
+            } else if (command.size()<1032) command+=c;
         }
         Job* raw=nullptr;
         // Keep waiting jobs in App so the dial can replace unsent volume changes.
@@ -684,6 +688,10 @@ void network(void*) {
         if (job) {
             traceEvent("queue",int(job->action),int(millis_now()+job->lifetime()-job->deadline));
             if (job->action!=Action::Browse) completed=job->serial;
+        }
+        if (!job && !verifying && !check) {
+            auto result=agents::service(seen,online() && time(nullptr)>=1700000000 && !sleeping);
+            if (!result.empty()) usb(result);
         }
         auto now=millis_now();
         bool blocked=now<quotaUntil || now<authRetryAt;

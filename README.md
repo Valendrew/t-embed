@@ -7,7 +7,11 @@ Firmware for the [LilyGO T-Embed CC1101](https://github.com/Xinyuan-LilyGO/T-Emb
 [Spotify](firmware/apps/spotify/) is the first app. The board boots straight into it.
 Use the dial to control playback, browse playlists and choose where music plays.
 
-Hold the dial for 1.5 seconds from any awake screen to open Apps. Turn and click to select Spotify or Settings. The button goes back. Settings shows battery and Wi-Fi status. Click Timeout to cycle the saved display timeout. USB keeps the display awake.
+Hold the dial for 1.5 seconds from any awake screen to open Apps. Turn and click to select Spotify, Settings or Agents. The button goes back. Settings shows battery and Wi-Fi status. Click Timeout to cycle the saved display timeout. USB keeps the display awake.
+
+[Agents](agents/) shows Codex and Claude Code activity over Wi-Fi. Click the dial for sessions, turn to highlight one and click for details. The button goes back. The current preview uses a temporary local HTTPS relay.
+
+![Agents summary](docs/agents.png) ![Individual sessions](docs/sessions.png)
 
 ## Get started
 
@@ -16,7 +20,7 @@ Hold the dial for 1.5 seconds from any awake screen to open Apps. Turn and click
 
 ## Development
 
-[Agents companion and local HTTPS relay](agents/) · host prototype, independent of board setup.
+[Agents companion and local HTTPS relay](agents/) · [Board reader](firmware/apps/agents/)
 
 [Board code](firmware/main/) · [Apps](firmware/apps/) · [Shared fonts](firmware/ui/fonts/) · [USB tools](tools/)
 

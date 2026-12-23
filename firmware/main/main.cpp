@@ -3,6 +3,7 @@
 #include <ctime>
 #include <cstring>
 #include "network.hpp"
+#include "../apps/agents/reader.hpp"
 #include "nvs_flash.h"
 #include "esp_pm.h"
 #include "esp_system.h"
@@ -228,6 +229,12 @@ extern "C" void app_main() {
         hidden=!shell.visible();
         if (shell.refresh) { refreshPlayback=true; shell.refresh=false; }
         shell.network=dial::linkState.load();
+        dial::agents::foreground=!shell.asleep && shell.screen==dial::Screen::Agents;
+        dial::agents::Snapshot snapshot;
+        if (dial::agents::receive(snapshot)) {
+            shell.monitor.update(std::move(snapshot));
+            if (dial::agents::foreground) redraw=0;
+        }
         if (sleeping.exchange(shell.asleep)!=shell.asleep) {
             traceEvent(shell.asleep?"sleep":"wake",battery());
             if (shell.asleep) {

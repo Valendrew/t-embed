@@ -1,3 +1,4 @@
+#include "agents.hpp"
 #include "demo.hpp"
 #include "../firmware/system/shell.hpp"
 #include <cassert>
@@ -13,6 +14,34 @@ App open(int entry) {
 }
 
 int main() {
+    {
+        Shell s;
+        auto& m=s.monitor;
+        s.network=Link::Online;
+        m.update(exampleAgents(1));
+        assert(s.visible() && m.summary()==agents::State::Attention);
+        s.switcher();
+        s.input(2,false,false,1);
+        s.select(false,false,2);
+        assert(s.screen==Screen::Agents);
+        s.select(false,false,3);
+        s.input(1,false,false,4);
+        s.select(false,false,5);
+        assert(m.view==agents::View::Detail && m.index==1);
+        m.update(exampleAgents(2));
+        assert(m.index==0 && m.view==agents::View::Detail && m.summary()==agents::State::Working);
+        m.update(exampleAgents(3));
+        assert(m.view==agents::View::List && m.summary()==agents::State::Finished);
+        m.data.expires=7;
+        assert(m.status(true,7)==agents::Feed::Stale && m.status(false,6)==agents::Feed::Unreachable);
+        s.select(false,false,7);
+        assert(m.view==agents::View::List);
+        s.select(true,false,8);
+        assert(s.screen==Screen::Switcher && s.index==2 && s.spotify.jobs.empty());
+        m.update(exampleAgents(0));
+        assert(m.view==agents::View::Face && m.summary()==agents::State::Idle);
+    }
+
     for (int i=0;i<7;++i) {
         auto app=open(i);
         assert(app.page==Page(int(Page::Devices)+i));

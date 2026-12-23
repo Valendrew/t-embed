@@ -102,3 +102,18 @@ test('missing companion and malformed input are silent and return no decisions',
     assert.equal(execFileSync(process.execPath,['hook.mjs','codex','./missing.sock'],{input}).length,0);
   }
 });
+
+test('board preview verifies TLS, limits access to authenticated reads', async t => {
+  const {preview} = await import('./board.mjs');
+  const app = await local();
+  t.after(() => app.close());
+  const {server,packet} = await preview(app,'127.0.0.1',0);
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = 'https://127.0.0.1:'+server.address().port;
+  await assert.rejects(exchange(url,undefined,packet.reader));
+  assert.equal((await exchange(url,packet.cert,app.writer)).status,401);
+  assert.equal((await exchange(url,packet.cert,packet.reader,{})).status,404);
+  const result = await exchange(url,packet.cert,packet.reader);
+  assert.equal(result.status,200);
+  assert.deepEqual(JSON.parse(result.text),{status:'unknown',sessions:[]});
+});

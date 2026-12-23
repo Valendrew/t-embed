@@ -66,3 +66,28 @@ tool. Only explicit events signal attention.
 
 This is a local integration target. Public deployment still needs separate secret
 provisioning, edge request limits, log review and on-device credential handling.
+
+## Preview on a T-Embed
+
+Use a configured board on the same trusted Wi-Fi as the computer. Connect USB for
+pairing. From this directory after installing dependencies, run the following
+with the computer's private Wi-Fi IPv4 address in place of the example.
+
+```sh
+node board.mjs 192.168.1.20 --demo
+```
+
+Hold the dial for 1.5 seconds and choose Agents. Click for sessions, turn to
+select one, click for details and use the button to go back. The demo sends
+three synthetic Codex sessions. The finished one expires after a minute.
+Omit `--demo` for the private hook socket described above. Use `--check` for a
+single synthetic session, a USB read confirmation and automatic cleanup.
+
+The preview binds TCP 8443 only on that address. It exposes one authenticated
+GET route. The writer and database stay on loopback. A fresh one-day TLS
+certificate and a separate read token are provisioned over USB into board RAM.
+After the initial check, only the foreground Agents screen polls over Wi-Fi,
+every two seconds with sessions or ten seconds when idle. USB can be unplugged
+while the board stays powered. Reconnect before Ctrl-C to clear the pairing,
+or reboot to forget it. Restart and pair again after a host address change.
+This local preview does not support roaming across networks.

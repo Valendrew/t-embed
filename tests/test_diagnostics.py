@@ -97,3 +97,15 @@ class Diagnostics(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as error:
             self.bridge.run(port, b"")
         self.assertNotIn("private-example", out.getvalue() + str(error.exception))
+
+    def test_agents_handshake(self):
+        port = Mock()
+        port.readline.side_effect = [b"AGENTS READY", b"AGENTS OK", b"AGENTS ONLINE private-example",
+                                     b"AGENTS ONLINE 3"]
+        with redirect_stdout(io.StringIO()) as out:
+            self.bridge.agents(port, b"private-example\n")
+        self.assertIn("Sessions: 3", out.getvalue())
+        self.assertNotIn("private-example", out.getvalue())
+        port.write.assert_called_with(b"AGENTS private-example\n")
+        port.readline.side_effect = [b"AGENTS READY", b"AGENTS OK"]
+        self.bridge.agents(port, b"CLEAR\n")

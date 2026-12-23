@@ -12,10 +12,13 @@ export async function local() {
   const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem');
   const reader = randomBytes(32).toString('hex'), writer = randomBytes(32).toString('hex');
   let mf, stop;
+  const cleanup = () => rmSync(dir, {recursive:true, force:true});
+  process.once('exit', cleanup);
   async function close() {
     stop?.();
     await mf?.dispose();
-    rmSync(dir, {recursive: true, force: true});
+    cleanup();
+    process.off('exit', cleanup);
   }
   try {
     execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1',

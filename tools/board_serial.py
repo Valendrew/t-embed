@@ -72,6 +72,30 @@ def library(port):
         sys.exit("Some library requests failed")
 
 
+def agents(port, packet):
+    port.reset_input_buffer()
+    port.write(b"\nAGENTS?\n")
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        if port.readline().strip() == b"AGENTS READY":
+            break
+    else:
+        sys.exit("No Agents handshake. Check firmware and initial setup.")
+    port.write(b"AGENTS " + packet)
+    port.flush()
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        line = port.readline().strip()
+        if line == b"AGENTS OK" and packet == b"CLEAR\n":
+            return
+        if line in (b"AGENTS INVALID", b"AGENTS FAILED"):
+            sys.exit("Agents pairing or HTTPS read failed.")
+        if line.startswith(b"AGENTS ONLINE ") and line[14:].isdigit() and len(line) <= 16:
+            print(f"Board HTTPS read succeeded. Sessions: {int(line[14:])}")
+            return
+    sys.exit("Agents pairing timed out.")
+
+
 def wifi(port, packet):
     port.reset_input_buffer()
     port.write(b"\nWIFI?\n")
@@ -133,7 +157,9 @@ def run(port, packet):
 
 if __name__ == "__main__":
     with serial.Serial("/dev/remote", 115200, timeout=1, write_timeout=4) as port:
-        if sys.argv[1] == "wifi":
+        if sys.argv[1] == "agents":
+            agents(port, sys.stdin.buffer.readline())
+        elif sys.argv[1] == "wifi":
             wifi(port, sys.stdin.buffer.readline())
         elif sys.argv[1] == "logs":
             logs(port)

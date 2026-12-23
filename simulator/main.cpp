@@ -1,4 +1,5 @@
 #include "demo.hpp"
+#include "agents.hpp"
 #include "screen.hpp"
 #include "cover.hpp"
 #include <fstream>
@@ -64,6 +65,7 @@ int main(int argc, char** argv) {
     auto& remote=shell.spotify;
     shell.network=dial::Link::Online;
     remote.player=dial::demo(); shell.battery=84; shell.clock="13:30";
+    shell.monitor.update(exampleAgents(1));
     bool knobDown=false, buttonDown=false;
     bool running = true;
     while (running) {
@@ -76,6 +78,10 @@ int main(int argc, char** argv) {
             bool down=event.type==SDL_KEYDOWN;
             if (key==SDLK_RETURN) knobDown=down;
             if (key==SDLK_SPACE) buttonDown=down;
+            if (down && key>=SDLK_0 && key<=SDLK_6) {
+                shell.show(dial::Screen::Agents);
+                shell.monitor.update(exampleAgents(key-SDLK_0));
+            }
             if (down && key==SDLK_ESCAPE) running=false;
             if (down && key==SDLK_s) { shell.asleep=true; continue; }
             if (down && key==SDLK_i) remote.player=dial::Player{};
@@ -100,7 +106,14 @@ int main(int argc, char** argv) {
         if (smoke) {
             lv_refr_now(display);
             if (!checkLabels(shell,now)) return 4;
-            if (argc>2) {
+            if (argc<=2) {
+                shell.show(dial::Screen::Agents);
+                for (int i=0;i<3;++i) {
+                    draw(shell,now);
+                    lv_refr_now(display);
+                    shell.monitor.select(false);
+                }
+            } else {
                 auto save=[&](const char* name) {
                     draw(shell,now);
                     lv_refr_now(display);
@@ -108,6 +121,15 @@ int main(int argc, char** argv) {
                 };
                 save("player");
                 shell.switcher(); save("apps");
+                shell.show(dial::Screen::Agents); save("agents");
+                shell.monitor.select(false); save("sessions");
+                shell.monitor.turn(3); save("sessions-end");
+                shell.monitor.select(false); save("session");
+                shell.monitor.view=dial::agents::View::Face;
+                for (int i=0;i<=6;++i) {
+                    shell.monitor.update(exampleAgents(i));
+                    save(("agent-"+std::to_string(i)).c_str());
+                }
                 shell.show(dial::Screen::Settings); save("settings");
                 shell.setting=1; shell.network=dial::Link::Offline; save("offline");
                 shell.network=dial::Link::Connecting; save("connecting");
