@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {companion, exchange} from './companion.mjs';
 
-const dir = fileURLToPath(new URL('../private/c4/',import.meta.url));
+const dir = fileURLToPath(new URL('../.scratch/c4/',import.meta.url));
 const file = name => join(dir,name);
 const save = (name, data) => writeFileSync(file(name),JSON.stringify(data),{mode:0o600,flag:'wx'});
 function read(name) {

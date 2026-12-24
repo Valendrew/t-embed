@@ -98,8 +98,8 @@ UUID and the exact deployed hostname without a scheme or path.
 ```sh
 wrangler d1 create t-embed-agents --location weur
 node agents/cloud.mjs init DATABASE_UUID
-wrangler d1 execute t-embed-agents --config private/c4/wrangler.json --remote --file agents/schema.sql --yes
-wrangler deploy --config private/c4/wrangler.json --secrets-file private/c4/secrets.json
+wrangler d1 execute t-embed-agents --config .scratch/c4/wrangler.json --remote --file agents/schema.sql --yes
+wrangler deploy --config .scratch/c4/wrangler.json --secrets-file .scratch/c4/secrets.json
 node agents/cloud.mjs bind t-embed-agents.YOUR-SUBDOMAIN.workers.dev
 node agents/cloud.mjs keygen
 node agents/cloud.mjs start
@@ -119,7 +119,7 @@ Stop the companion with Ctrl-C. The last snapshot becomes stale after 90 seconds
   are disabled. The provider can still see connection metadata and aliases.
   Authenticated reads and writes have separate limits of 120 requests per minute
   per Cloudflare location. These limits protect D1, not the Worker request quota.
-- Keep `private/c4` private. The companion reads writer.json and display.json.
+- Keep `.scratch/c4` private. The companion reads writer.json and display.json.
   USB pairing sends the hostname, read token and display key to the board.
   Both secrets are in unencrypted NVS, separate from Spotify and Wi-Fi.
   A lost board requires rotating READER on Cloudflare and replacing the

@@ -144,7 +144,7 @@ test('cloud provisioning keeps roles separate and never overwrites keys', async 
   const host = 't-embed-agents.example.workers.dev';
   assert.equal(run('bind',host).length,0);
   function config(name) {
-    const file = join(root,'private','c4',name+'.json');
+    const file = join(root,'.scratch','c4',name+'.json');
     assert.equal(statSync(file).mode & 0o777,0o600);
     return JSON.parse(readFileSync(file,'utf8'));
   }
