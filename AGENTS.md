@@ -11,13 +11,13 @@
 - Run only the tests for the part you changed. Don't build or flash.
 
 ## Open work
-- Tickets live in `.scratch/open-work/`, starting from `index.md`. Read it when I ask about open work, and update the ticket when its work is finished. Keep it out of Git.
-- `.scratch/` also holds everything private: relay keys (`c4`, `d1`) and `os-handoff.md`. Never commit it, and never upload `c4/display.json`.
+- Tickets live in `.scratch/open-work/`, starting from `index.md`. Read it when I ask about open work, and update the ticket when its work is finished.
+- `.scratch/` also holds the relay keys (`c4`, `d1`) and `os-handoff.md`. Never upload `c4/display.json` anywhere.
 
 ## Git
 - When finished, automatically review the diff, run the credential check, commit, push to `origin/main` (Valendrew/t-embed) and verify the remote commit. Do this once per task.
 - Work directly at the monorepo root. Preserve public-specific files.
-- This repository is public. Keep planning notes, personal instructions, logs, credentials and build artifacts private.
+- This repository is public: no personal details in code, docs or commit messages.
 
 ## Ask first
 - Starting playback, granting new Spotify access, erasing setup or installing unrelated firmware.
