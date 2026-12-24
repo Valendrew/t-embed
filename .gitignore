@@ -33,3 +33,6 @@ firmware/sdkconfig*
 /agents/.wrangler/
 /agents/.dev.vars*
 /.wrangler/
+
+# Local open-work tickets
+/.scratch/
