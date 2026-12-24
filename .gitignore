@@ -23,6 +23,7 @@ firmware/sdkconfig*
 
 # Local workspace
 /AGENTS.md
+/CLAUDE.md
 /.githooks/
 /private/
 
