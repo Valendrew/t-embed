@@ -16,7 +16,7 @@ void drawAgents(const Shell& shell,const string& status,uint64_t now,bool change
         lv_obj_remove_flag(lv_screen_active(),LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_bg_color(lv_screen_active(),lv_color_hex(paper),0);
         head=label(13,10,186,&dial_13);
-        info=label(199,10,108,&dial_13,ink,LV_TEXT_ALIGN_RIGHT);
+        info=statusBar();
         box(13,31,294,1,line);
         if (view==View::List) {
             focus=box(9,39,302,38,accent,4);
@@ -46,7 +46,7 @@ void drawAgents(const Shell& shell,const string& status,uint64_t now,bool change
         }
     }
     const char* labels[]={"Needs attention","Working","Finished","Disconnected","No sessions"};
-    put(info,status);
+    putStatus(info,status,shell);
     if (view==View::List) {
         put(head,"SESSIONS  /  "+number(m.index+1)+" OF "+number(rows.size()));
         int start=std::max(0,std::min(m.index-1,int(rows.size())-3));
@@ -90,7 +90,8 @@ void drawAgents(const Shell& shell,const string& status,uint64_t now,bool change
     if (detail && row->minutes>=0)
         duration=row->minutes==0?"<1m":std::to_string(row->minutes)+"m";
     put(foot,detail?duration+(!duration.empty() && !row->model.empty()?"  /  ":"")+row->model:live?(rows.empty()?"Waiting for activity":"DIAL   Sessions"):
-        feed==Feed::Stale?"No update for 90s":"HOLD   Apps");
+        feed==Feed::Stale?"No update for 90s":
+        feed==Feed::Unreachable && shell.network==Link::Online?"Wi-Fi  "+signalText(shell):"HOLD   Apps");
     put(hint,detail?"BTN Back":"BTN Apps");
     bool off=state==State::Disconnected, busy=state==State::Working;
     bool alert=state==State::Attention, done=state==State::Finished;

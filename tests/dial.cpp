@@ -50,10 +50,54 @@ int main() {
         assert(m.status(true,7)==agents::Feed::Stale && m.status(false,6)==agents::Feed::Unreachable);
         s.select(false,false,7);
         assert(m.view==agents::View::List);
+        // A brief failure keeps the rows until they expire. Recovery clears it.
+        using agents::Feed;
+        m.update({Feed::Unreachable,{},0});
+        assert(m.status(true,6)==Feed::Online && !m.data.rows.empty() && m.view==agents::View::List);
+        assert(m.status(true,7)==Feed::Unreachable && m.status(false,6)==Feed::Unreachable);
+        m.open(6);
+        assert(m.status(true,6)==Feed::Online && m.status(true,7)==Feed::Stale);
+        // Real refusals and a removed pairing are never hidden.
+        for (auto feed:{Feed::Denied,Feed::Invalid,Feed::Unpaired,Feed::Connecting}) {
+            auto other=m;
+            other.update({feed,{},0});
+            assert(other.status(true,6)==feed && other.data.rows.empty() && other.view==agents::View::Face);
+        }
+        // Without earlier data the failure shows at once, and reopening starts clean.
+        agents::Monitor first;
+        first.update({Feed::Unreachable,{},0});
+        assert(first.status(true,6)==Feed::Unreachable);
+        first.open(6); assert(first.status(true,6)==Feed::Connecting);
+        auto late=m;
+        late.open(7); assert(late.status(true,7)==Feed::Connecting && late.view==agents::View::Face);
+        first.update({Feed::Denied,{},0});
+        first.open(6); assert(first.status(true,6)==Feed::Denied);
         s.select(true,false,8);
         assert(s.screen==Screen::Switcher && s.index==2 && s.spotify.jobs.empty());
         m.update(exampleAgents(0));
         assert(m.view==agents::View::Face && m.summary()==agents::State::Idle);
+    }
+
+    {
+        agents::Schedule poll;
+        for (unsigned wait:{4000,8000,16000,32000,32000}) {
+            poll.finish(false,false,100);
+            assert(poll.next==100+wait);
+        }
+        poll.finish(true,false,100); assert(poll.next==2100 && !poll.failures);
+        poll.finish(true,true,100); assert(poll.next==10100);
+    }
+    {
+        assert(signalLevel(0)==0 && signalLevel(-60)==4 && signalLevel(-61)==3 && signalLevel(-67)==3);
+        assert(signalLevel(-68)==2 && signalLevel(-75)==2 && signalLevel(-76)==1);
+        assert(string(signalLabel(-82))=="Weak" && string(signalLabel(0))=="No reading");
+        assert(smoothSignal(0,-70)==-70);
+        int dbm=-60;
+        dbm=smoothSignal(dbm,-80); assert(dbm==-65);
+        for (int i=0;i<30;++i) dbm=smoothSignal(dbm,-80);
+        assert(dbm<=-79);
+        for (int i=0;i<30;++i) dbm=smoothSignal(dbm,-50);
+        assert(dbm>=-52);
     }
 
     for (int i=0;i<7;++i) {

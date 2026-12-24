@@ -95,7 +95,7 @@ def docker(device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["login", "check", "identify", "flash", "setup", "wifi", "agents", "status", "library", "queue", "logs"])
+    parser.add_argument("action", choices=["login", "check", "identify", "flash", "setup", "wifi", "agents", "status", "library", "queue", "memory", "logs"])
     parser.add_argument("--favorite", nargs=2, action="append", metavar=("NAME","PLAYLIST_URL"))
     args = parser.parse_args()
     if args.action == "login":

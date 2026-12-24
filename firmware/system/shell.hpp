@@ -16,6 +16,7 @@ struct Shell {
     Screen screen=Screen::Spotify, previous=Screen::Spotify;
     Link network=Link::Unconfigured;
     int index=0, setting=0, battery=-1;
+    int signal=0, channel=0;
     string clock;
     bool asleep=false, refresh=false, saveFailed=false;
     uint64_t lastInput=0;

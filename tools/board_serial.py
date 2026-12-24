@@ -13,7 +13,7 @@ def logs(port):
     # Allow a busy device to finish its request, then require steady progress.
     end = start + 90
     idle = start + 30
-    print("uptime_ms event value detail free_heap_bytes")
+    print("uptime_ms event value detail free_internal_bytes")
     while time.monotonic() < min(idle, end):
         line = port.readline().strip()
         if line == b"LOG END":
@@ -22,6 +22,28 @@ def logs(port):
             idle = time.monotonic() + 5
             print(line[4:].decode())
     sys.exit("Incomplete USB log")
+
+
+def memory(port):
+    """Free memory, then one read-only relay request. Every value is a number."""
+    port.reset_input_buffer()
+    for command, labels in (
+            (b"MEMORY", ("Internal free", "Lowest since boot", "Largest block", "External free",
+                         "Unused stack: main", "Unused stack: network", "Unused stack: artwork")),
+            (b"RELAY", ("Relay status", "Free before", "Largest block before", "Free during", "Free after"))):
+        port.write(b"\n" + command + b"\n")
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            fields = port.readline().strip().split()
+            if fields[:1] == [command] and len(fields) == len(labels) + 1 and \
+                    all(re.fullmatch(rb"-?[0-9]+", value) for value in fields[1:]):
+                for label, value in zip(labels, fields[1:]):
+                    print(f"{label}: {int(value)}")
+                break
+        else:
+            sys.exit("USB memory check timed out")
+    if fields[1] != b"200":
+        sys.exit("Relay request failed (0 means unpaired or offline)")
 
 
 def queue_check(port):
@@ -163,6 +185,8 @@ if __name__ == "__main__":
             wifi(port, sys.stdin.buffer.readline())
         elif sys.argv[1] == "logs":
             logs(port)
+        elif sys.argv[1] == "memory":
+            memory(port)
         elif sys.argv[1] == "queue":
             queue_check(port)
         elif sys.argv[1] == "library":

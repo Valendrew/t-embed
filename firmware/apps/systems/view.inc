@@ -26,7 +26,7 @@ void drawSystems(const Shell& shell,const string& status,uint64_t now,bool chang
         lv_obj_remove_flag(lv_screen_active(),LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_bg_color(lv_screen_active(),lv_color_hex(paper),0);
         head=label(13,10,186,&dial_13);
-        info=label(199,10,108,&dial_13,ink,LV_TEXT_ALIGN_RIGHT);
+        info=statusBar();
         box(13,31,294,1,line);
         if (!detail) {
             const char* columns[]={"CPU","RAM","TEMP"};
@@ -47,11 +47,12 @@ void drawSystems(const Shell& shell,const string& status,uint64_t now,bool chang
         foot=label(13,147,294,&dial_13,grey);
     }
     put(head,!detail?"SYSTEMS":index?"SYSTEMS  /  PI":"SYSTEMS  /  PC");
-    put(info,status);
+    putStatus(info,status,shell);
     const char* problem=shell.network!=Link::Online?"Wi-Fi offline":
         data.feed==Feed::Unpaired?"Pair Agents over USB":data.feed==Feed::Denied?"Access denied":
         data.feed==Feed::Connecting?"Connecting":data.feed==Feed::Invalid?"Invalid data":
         data.feed!=Feed::Online?"Relay unreachable":"";
+    bool relay=shell.network==Link::Online && data.feed==Feed::Unreachable;
     if (!detail) lv_obj_set_y(focus,56+index*44);
     const char* bots[]={"Unknown","Stopped","Healthy","Unhealthy","Starting"};
     for (int i=0;i<2;i++) {
@@ -71,7 +72,7 @@ void drawSystems(const Shell& shell,const string& status,uint64_t now,bool chang
                 lv_obj_set_style_text_color(values[i][j],color,0);
                 put(values[i][j],!live?"--":j==2?metric(m.temp,"C"):metric(j?m.ram:m.cpu,"%"));
             }
-            if (i==1) put(foot,*problem?string(problem):"VINTED-BOT   /   "+string(live?bots[m.bot+1]:"Unknown"));
+            if (i==1) put(foot,*problem?string(problem)+(relay?"  /  Wi-Fi "+string(signalLabel(shell.signal)):""):"VINTED-BOT   /   "+string(live?bots[m.bot+1]:"Unknown"));
         } else if (i==index) {
             put(lines[0],*problem?problem:live?"Up  "+elapsed(m.up):stateText);
             put(lines[1],!live?"":"Disk free   "+(m.freeMiB<1024?metric(m.freeMiB," MiB"):metric(m.freeMiB/1024," GiB")));

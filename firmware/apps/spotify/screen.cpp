@@ -53,6 +53,31 @@ void put(lv_obj_t* o,const string& value) {
     logicalText[o]=value;
     lv_label_set_text(o,value.c_str());
 }
+// One screen exists at a time, so every top bar shares these objects.
+lv_obj_t *bars[4], *cross[2];
+lv_obj_t* statusBar() {
+    static const lv_point_precise_t strokes[2][2]={{{0,0},{6,6}},{{0,6},{6,0}}};
+    for (int i=0;i<4;i++) bars[i]=box(293+i*4,18-i*3,2,4+i*3,line);
+    for (int i=0;i<2;i++) {
+        cross[i]=lv_line_create(lv_screen_active());
+        lv_line_set_points(cross[i],strokes[i],2);
+        lv_obj_set_pos(cross[i],290,8);
+        lv_obj_set_style_line_width(cross[i],2,0);
+        lv_obj_set_style_line_color(cross[i],lv_color_hex(accent),0);
+    }
+    return label(190,10,96,&dial_13,ink,LV_TEXT_ALIGN_RIGHT);
+}
+void putStatus(lv_obj_t* info,const string& text,const Shell& shell) {
+    put(info,text);
+    bool online=shell.network==Link::Online;
+    int level=online?signalLevel(shell.signal):0;
+    for (int i=0;i<4;i++)
+        lv_obj_set_style_bg_color(bars[i],lv_color_hex(i>=level?line:level==1?accent:ink),0);
+    for (auto o:cross) lv_obj_set_flag(o,LV_OBJ_FLAG_HIDDEN,online || shell.network==Link::Connecting);
+}
+string signalText(const Shell& shell) {
+    return string(signalLabel(shell.signal))+(shell.signal<0?"  "+std::to_string(shell.signal)+" dBm":"");
+}
 #include "../agents/view.inc"
 #include "../systems/view.inc"
 }
@@ -100,7 +125,7 @@ void draw(const dial::Shell& shell,uint64_t now) {
             lv_obj_clean(lv_screen_active());
             icons={}; shown.reset();
             head=label(13,10,188,&dial_13);
-            info=label(199,10,108,&dial_13,ink,LV_TEXT_ALIGN_RIGHT);
+            info=statusBar();
             box(13,31,294,1,line);
             if (help) {
                 items[0]=label(13,45,294,&dial_19);
@@ -118,13 +143,17 @@ void draw(const dial::Shell& shell,uint64_t now) {
             if (!apps) foot=label(13,143,294,&dial_13,grey);
         }
         put(head,apps?"APPS  /  "+number(shell.index+1)+" OF 04":help?"SETTINGS  /  WI-FI":"SETTINGS");
-        put(info,status);
+        putStatus(info,status,shell);
         if (help) {
             bool setup=shell.network==Link::Unconfigured;
-            put(items[0],setup?"Set up over USB":"Change Wi-Fi over USB");
-            put(items[1],setup?"Follow docs/setup.md on your PC":"Join the new Wi-Fi on your PC");
-            put(items[2],setup?"Login required for first setup":"python3 tools/board.py wifi");
-            put(foot,"BTN   Back");
+            bool online=shell.network==Link::Online;
+            int level=signalLevel(shell.signal);
+            put(items[0],setup?"Set up over USB":online?signalText(shell):
+                shell.network==Link::Connecting?"Connecting":"Wi-Fi offline");
+            put(items[1],setup?"Follow docs/setup.md on your PC":!online?"Check the router, or change network:":
+                level==1?"Move closer to the router":level==2?"Usable, closer is better":"Range is fine here");
+            put(items[2],setup?"Login required for first setup":"Change: tools/board.py wifi");
+            put(foot,"BTN   Back"+(online && shell.channel?"   /   Channel "+std::to_string(shell.channel):string()));
         } else {
             lv_obj_set_y(highlight,39+focus*42);
             lv_obj_set_y(arrow,45+focus*42);
@@ -135,7 +164,7 @@ void draw(const dial::Shell& shell,uint64_t now) {
                 lv_obj_set_style_text_color(items[j],color,0);
                 put(nums[j],number(j+1+offset));
                 put(items[j],apps?string(j+offset==3?"Systems":j+offset==2?"Agents":j+offset?"Settings":"Spotify"):
-                    j?string("Wi-Fi   ")+links[int(shell.network)]:"Timeout   "+shell.timeoutLabel());
+                    j?"Wi-Fi   "+(shell.network==Link::Online?signalText(shell):links[int(shell.network)]):"Timeout   "+shell.timeoutLabel());
             }
             if (!apps) put(foot,shell.saveFailed?"Timeout not saved":
                 "Battery   "+(shell.battery<0?string("Unavailable"):std::to_string(shell.battery)+"%"));
@@ -149,7 +178,7 @@ void draw(const dial::Shell& shell,uint64_t now) {
         lv_obj_remove_flag(lv_screen_active(),LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_bg_color(lv_screen_active(),lv_color_hex(paper),0);
         head=label(13,10,188,&dial_13);
-        info=label(199,10,108,&dial_13,ink,LV_TEXT_ALIGN_RIGHT);
+        info=statusBar();
         box(13,31,294,1,line);
         if (a.page==Page::Link) {
             qr=lv_qrcode_create(lv_screen_active());
@@ -208,7 +237,7 @@ void draw(const dial::Shell& shell,uint64_t now) {
     }
     if (a.page==Page::Link) {
         put(head,"SPOTIFY");
-        put(info,shell.cue(now)?status:"BACK");
+        putStatus(info,shell.cue(now)?status:"BACK",shell);
         if (link!=p.trackID) {
             link=p.trackID;
             auto url="https://open.spotify.com/track/"+link;
@@ -229,7 +258,7 @@ void draw(const dial::Shell& shell,uint64_t now) {
                    p.playing?LV_SYMBOL_PLAY:p.active?LV_SYMBOL_PAUSE:LV_SYMBOL_STOP);
         put(state,badge=="PLAY"?"PLAYING":badge=="PAUSE"?"PAUSED":badge);
     }
-    put(info,status);
+    putStatus(info,status,shell);
     if (list) {
         bool ready=!a.loading && !a.rows.empty() && a.rows[a.index].enabled;
         lv_obj_set_y(highlight,39+(a.index-start)*42);

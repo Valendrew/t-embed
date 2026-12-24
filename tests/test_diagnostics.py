@@ -31,6 +31,18 @@ class Diagnostics(unittest.TestCase):
             self.bridge.queue_check(port)
         port.write.assert_called_once_with(b"\nQUEUE-FRESH\n")
 
+    def test_memory_check(self):
+        port = Mock()
+        port.readline.side_effect = [b"REMOTE private-example", b"MEMORY private-example", b"MEMORY 9 8 7 6 5 4 3",
+                                     b"RELAY 200 9 8 7 9"]
+        with redirect_stdout(io.StringIO()) as out:
+            self.bridge.memory(port)
+        self.assertIn("Relay status: 200", out.getvalue())
+        self.assertNotIn("private-example", out.getvalue())
+        port.readline.side_effect = [b"MEMORY 9 8 7 6 5 4 3", b"RELAY -28674 9 8 7 9"]
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(SystemExit, "Relay request failed"):
+            self.bridge.memory(port)
+
     def test_log_reader(self):
         port = Mock()
         port.readline.side_effect = [

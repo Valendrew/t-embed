@@ -229,7 +229,14 @@ extern "C" void app_main() {
         hidden=!shell.visible();
         if (shell.refresh) { refreshPlayback=true; shell.refresh=false; }
         shell.network=dial::linkState.load();
-        dial::agents::foreground=!shell.asleep && shell.screen==dial::Screen::Agents;
+        shell.signal=dial::linkSignal;
+        shell.channel=dial::linkChannel;
+        bool agentsOpen=!shell.asleep && shell.screen==dial::Screen::Agents;
+        if (agentsOpen && !dial::agents::foreground) {
+            shell.monitor.open(now);
+            ++dial::agents::opened;
+        }
+        dial::agents::foreground=agentsOpen;
         dial::agents::systemsVisible=!shell.asleep && shell.screen==dial::Screen::Systems;
         if (dial::agents::receive(shell.machines) && dial::agents::systemsVisible) redraw=0;
         dial::agents::Snapshot snapshot;

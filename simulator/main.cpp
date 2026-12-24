@@ -64,6 +64,7 @@ int main(int argc, char** argv) {
     dial::Shell shell;
     auto& remote=shell.spotify;
     shell.network=dial::Link::Online;
+    shell.signal=-58; shell.channel=11;
     remote.player=dial::demo(); shell.battery=84; shell.clock="13:30";
     shell.monitor.update(exampleAgents(1));
     shell.machines.feed=dial::agents::Feed::Online;
@@ -83,7 +84,7 @@ int main(int argc, char** argv) {
             if (key==SDLK_SPACE) buttonDown=down;
             if (down && key>=SDLK_0 && key<=SDLK_6) {
                 shell.show(dial::Screen::Agents);
-                shell.monitor.update(exampleAgents(key-SDLK_0));
+                shell.monitor={}; shell.monitor.update(exampleAgents(key-SDLK_0));
             }
             if (down && key==SDLK_ESCAPE) running=false;
             if (down && key==SDLK_s) { shell.asleep=true; continue; }
@@ -135,11 +136,25 @@ int main(int argc, char** argv) {
                 shell.monitor.select(false); save("session");
                 shell.monitor.view=dial::agents::View::Face;
                 for (int i=0;i<=6;++i) {
-                    shell.monitor.update(exampleAgents(i));
+                    shell.monitor={}; shell.monitor.update(exampleAgents(i));
+                    if (i==5) {
+                        shell.show(dial::Screen::Systems);
+                        auto data=shell.machines; shell.machines={dial::agents::Feed::Unreachable};
+                        save("systems-relay"); shell.machines=data;
+                        shell.show(dial::Screen::Agents);
+                    }
                     save(("agent-"+std::to_string(i)).c_str());
                 }
                 shell.show(dial::Screen::Settings); save("settings");
-                shell.setting=1; shell.network=dial::Link::Offline; save("offline");
+                shell.show(dial::Screen::Wifi); save("wifi-strong");
+                shell.signal=-64; save("wifi-good");
+                shell.signal=-71; save("wifi-fair");
+                shell.signal=-82; save("wifi-weak");
+                shell.signal=-58; shell.show(dial::Screen::Settings);
+                shell.battery=100; save("battery-full"); shell.battery=84;
+                shell.setting=1; save("settings-wifi"); shell.network=dial::Link::Offline; save("offline");
+                shell.show(dial::Screen::Agents); save("agents-no-wifi");
+                shell.show(dial::Screen::Settings);
                 shell.network=dial::Link::Connecting; save("connecting");
                 shell.show(dial::Screen::Wifi); save("wifi");
                 shell.network=dial::Link::Unconfigured; save("setup");

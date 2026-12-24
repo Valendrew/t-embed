@@ -15,7 +15,7 @@ inline bool online() { return linkState==Link::Online; }
 
 class Wifi {
     std::atomic<bool> stopped{true};
-    uint64_t nextConnect=0;
+    uint64_t nextConnect=0, nextSignal=0;
     bool clockStarted=false, usbPowered=false;
     static void event(void* arg,esp_event_base_t base,int32_t id,void* data) {
         auto& self=*static_cast<Wifi*>(arg);
@@ -24,10 +24,12 @@ class Wifi {
             linkState=Link::Online;
         } else if (id==WIFI_EVENT_STA_STOP) {
             linkState=Link::Offline;
+            linkSignal=0;
             self.stopped=true;
         } else if (id==WIFI_EVENT_STA_DISCONNECTED) {
             traceEvent("wifi-down",static_cast<wifi_event_sta_disconnected_t*>(data)->reason);
             linkState=Link::Offline;
+            linkSignal=0;
             ++generation;
         }
     }
@@ -74,6 +76,12 @@ public:
         auto now=millis_now();
         if (online()) {
             nextConnect=0;
+            wifi_ap_record_t ap{};
+            if (now>=nextSignal && esp_wifi_sta_get_ap_info(&ap)==ESP_OK) {
+                linkSignal=smoothSignal(linkSignal,ap.rssi);
+                linkChannel=ap.primary;
+                nextSignal=now+2000;
+            }
             if (!clockStarted) {
                 esp_sntp_config_t ntp=ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
                 clockStarted=esp_netif_sntp_init(&ntp)==ESP_OK;

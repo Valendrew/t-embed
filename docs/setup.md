@@ -30,6 +30,10 @@ python3 tools/board.py status
 
 Setup reads the current Wi-Fi network and passphrase from NetworkManager and sends them with the authorization over USB. To pin playlists, add up to eight `--favorite NAME PLAYLIST_URL` arguments to the setup command. A board with a valid saved configuration skips setup. Changing accounts requires erasing the saved configuration from Spotify settings and repeating login and setup.
 
+## Check Wi-Fi
+
+The bars at the top right show the signal: four from -60 dBm, three from -67, two from -75 and one orange bar below that. A cross means the board has no Wi-Fi. Settings → Wi-Fi shows the dBm value, range and channel. If Agents says Relay offline while the bars look fine, the problem is not the signal. Run `python3 tools/board.py logs` and look for `relay` (HTTP status or negative ESP-IDF error, then milliseconds), `rssi`, `wifi-down` (disconnect reason) and `largest-block` (free internal memory in bytes). `python3 tools/board.py memory` reports free memory and makes one read-only relay request.
+
 ## Change Wi-Fi only
 
 On a configured board, hold the dial for 1.5 seconds and choose Settings → Wi-Fi for instructions. This works while offline. Connect the board by USB and join the desired 2.4 GHz personal network on the Linux computer. From the repository root run

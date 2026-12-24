@@ -4,6 +4,7 @@
 #include "driver/usb_serial_jtag.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include "esp_heap_caps.h"
 #include "../../system/wifi.hpp"
 #include "esp_system.h"
 #include "nvs_flash.h"
@@ -20,14 +21,19 @@ struct Event {
     int value, detail;
     uint32_t heap;
 };
-Event events[768];
+// Too large for scarce internal RAM: a block this size goes to PSRAM.
+constexpr unsigned eventLimit=2048;
+Event* events=nullptr;
 unsigned written=0;
 portMUX_TYPE logLock=portMUX_INITIALIZER_UNLOCKED;
 }
 void traceEvent(const char* event,int value,int detail) {
-    Event e{millis_now(),event,value,detail,esp_get_free_heap_size()};
+    // The first call is from app_main, before other tasks exist.
+    if (!events) events=static_cast<Event*>(calloc(eventLimit,sizeof(Event)));
+    if (!events) return;
+    Event e{millis_now(),event,value,detail,esp_get_free_internal_heap_size()};
     portENTER_CRITICAL(&logLock);
-    events[written++%768]=e;
+    events[written++%eventLimit]=e;
     portEXIT_CRITICAL(&logLock);
 }
 
@@ -66,13 +72,26 @@ bool usb(const string& s) {
     }
     return true;
 }
+string memory() {
+    constexpr auto internal=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+    string out="MEMORY "+std::to_string(heap_caps_get_free_size(internal))+" "+
+        std::to_string(heap_caps_get_minimum_free_size(internal))+" "+
+        std::to_string(heap_caps_get_largest_free_block(internal))+" "+
+        std::to_string(heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    // Unused stack bytes, at the worst moment so far.
+    for (auto name:{"main","spotify","art"}) {
+        auto task=xTaskGetHandle(name);
+        out+=" "+std::to_string(task?uxTaskGetStackHighWaterMark(task):0);
+    }
+    return out+"\n";
+}
 void dumpEvents() {
     portENTER_CRITICAL(&logLock);
     unsigned end=written;
     portEXIT_CRITICAL(&logLock);
-    for (unsigned i=end>768?end-768:0;i<end;++i) {
+    for (unsigned i=end>eventLimit?end-eventLimit:0;i<end;++i) {
         portENTER_CRITICAL(&logLock);
-        auto e=events[i%768];
+        auto e=events[i%eventLimit];
         portEXIT_CRITICAL(&logLock);
         char line[120];
         snprintf(line,sizeof line,"LOG %llu %s %d %d %lu\n",(unsigned long long)e.ms,
@@ -214,7 +233,8 @@ int requestOnce(const std::string& path, esp_http_client_method_t method, Json& 
         path=="/player"?"poll":path=="/player/devices"?"devices":path=="/player/queue"?"upcoming":"library";
     auto elapsed=millis_now()-reply.started;
     // A cached HTTP client can still establish a new TCP connection.
-    if (api) traceEvent(!cached?"fresh":reply.opened?"reconnected":"reused",reply.firstHeader,reply.bytes);
+    // Routine reuse adds nothing to the poll line below.
+    if (api && (!cached || reply.opened || err!=ESP_OK)) traceEvent(!cached?"fresh":reply.opened?"reconnected":"reused",reply.firstHeader,reply.bytes);
     if (err!=ESP_OK) traceEvent(image?"art-socket":"socket",socketError,int(err));
     traceEvent(kind,err==ESP_OK?status:-int(err),elapsed);
     if (api && err==ESP_OK && status>=200 && status<300) {
@@ -379,7 +399,10 @@ void poll() {
     p.days=std::clamp(180-int((time(nullptr)-number(config.get(),"authorized"))/86400),0,180);
     bool changed=false;
     bool playing=cJSON_IsTrue(field(data.get(),"is_playing"));
-    traceEvent(code==204?"idle":playing?"playing":"paused",number(data.get(),"progress_ms",-1));
+    static const char* lastState="";
+    auto state=code==204?"idle":playing?"playing":"paused";
+    if (state!=lastState) traceEvent(state,number(data.get(),"progress_ms",-1));
+    lastState=state;
     if (verifying) {
         changed=usable(dev) && text(dev,"id")!=resumeTarget;
         auto outcome=checks.observe(true,changed,playing);
@@ -661,6 +684,8 @@ void network(void*) {
                     check=queueCheck;
                 }
                 if (command=="LOG") dumpEvents();
+                if (command=="RELAY") usb(online()?agents::check():"RELAY 0 0 0 0 0\n");
+                if (command=="MEMORY") usb(memory());
                 if (command=="STATUS") publish(player.issue);
                 command.clear();
             } else if (command.size()<1032) command+=c;

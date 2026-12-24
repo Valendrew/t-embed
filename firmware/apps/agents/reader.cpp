@@ -2,8 +2,10 @@
 #include "../systems/protocol.hpp"
 #include "protocol.hpp"
 #include "../../system/runtime.hpp"
+#include "../../system/link.hpp"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "lwip/inet.h"
 #include <mutex>
 #include "mbedtls/base64.h"
@@ -30,7 +32,7 @@ void post(Snapshot value) {
 // Only the existing network task touches the client, credentials and polling state.
 std::string endpoint, authorization, certificate;
 esp_http_client_handle_t client=nullptr;
-uint64_t nextPoll=0;
+Schedule schedule;
 bool probe=false;
 nvs_handle_t storage;
 std::string candidate;
@@ -39,9 +41,10 @@ constexpr size_t storedSize=384;
 void closeClient() {
     if (client) esp_http_client_cleanup(client);
     client=nullptr;
-    nextPoll=0;
+    schedule.next=0;
 }
 
+int lastStatus=0;
 struct Reply { std::string body; bool overflow=false; };
 Reply reply;
 esp_err_t onEvent(esp_http_client_event_t* event) {
@@ -89,15 +92,27 @@ Feed request(bool system) {
         config.url=url.c_str();
         if (certificate.empty()) config.crt_bundle_attach=esp_crt_bundle_attach;
         else config.cert_pem=certificate.c_str();
-        config.timeout_ms=certificate.empty()?4500:2500;
+        // The relay's TLS handshake alone needs about 2.5 s of CPU time.
+        config.timeout_ms=!certificate.empty()?2500:probe?4500:8000;
         config.disable_auto_redirect=true;
         config.event_handler=onEvent;
         client=esp_http_client_init(&config);
     }
     reply={};
-    if (!client || esp_http_client_set_header(client,"Authorization",authorization.c_str())!=ESP_OK ||
-        esp_http_client_perform(client)!=ESP_OK) return Feed::Unreachable;
-    auto status=esp_http_client_get_status_code(client);
+    auto started=millis_now();
+    esp_err_t error=client?esp_http_client_set_header(client,"Authorization",authorization.c_str()):ESP_ERR_NO_MEM;
+    if (error==ESP_OK) error=esp_http_client_perform(client);
+    int status=error==ESP_OK?esp_http_client_get_status_code(client):-int(error);
+    lastStatus=status;
+    // Log failures and the first success after them. Routine polls would flush the log.
+    static bool failed=true;
+    if (status!=200 || failed) {
+        traceEvent("relay",status,int(millis_now()-started));
+        traceEvent("rssi",linkSignal);
+        if (status<0) traceEvent("largest-block",heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    }
+    failed=status!=200;
+    if (error!=ESP_OK) return Feed::Unreachable;
     if (status==401 || status==403) return Feed::Denied;
     if (status!=200 || reply.overflow) return Feed::Unreachable;
     return Feed::Online;
@@ -174,9 +189,23 @@ bool pair(const std::string& packet) {
     return true;
 }
 
+std::string check() {
+    if (endpoint.empty()) return "RELAY 0 0 0 0 0\n";
+    constexpr auto internal=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+    closeClient();
+    auto before=heap_caps_get_free_size(internal);
+    auto block=heap_caps_get_largest_free_block(internal);
+    request(false);
+    auto during=heap_caps_get_free_size(internal);
+    closeClient();
+    return "RELAY "+std::to_string(lastStatus)+" "+std::to_string(before)+" "+std::to_string(block)+" "+
+        std::to_string(during)+" "+std::to_string(heap_caps_get_free_size(internal))+"\n";
+}
+
 std::string service(unsigned generation,bool ready) {
     static unsigned seen=0;
-    static unsigned failures=0;
+    static unsigned seenOpen=0;
+    unsigned open=opened;
     if (endpoint.empty()) return {};
     if (probe && millis_now()>=deadline) {
         restore(storage);
@@ -185,19 +214,20 @@ std::string service(unsigned generation,bool ready) {
     static bool lastSystem=false;
     bool system=systemsVisible && !probe && certificate.empty();
     bool active=system || foreground || probe;
-    if (seen!=generation || !ready || !active || lastSystem!=system) {
+    if (seen!=generation || !ready || !active || lastSystem!=system || seenOpen!=open) {
+        seenOpen=open;
         lastSystem=system;
         seen=generation;
         closeClient();
-        failures=0;
+        schedule={};
     }
-    if (!ready || !active || millis_now()<nextPoll) return {};
+    if (!ready || !active || millis_now()<schedule.next) return {};
     auto feed=request(system);
     if (system) {
         auto data=feed==Feed::Online?systems::parse(reply.body,millis_now()):systems::Data{feed};
         if (data.feed!=Feed::Online) closeClient();
         postMachines(data);
-        nextPoll=millis_now()+15000;
+        schedule.next=millis_now()+15000;
         return {};
     }
     bool report=probe;
@@ -215,8 +245,7 @@ std::string service(unsigned generation,bool ready) {
     }
     bool quiet=success && snapshot.rows.empty();
     if (!success) closeClient();
-    failures=success?0:std::min(4U,failures+1);
-    nextPoll=millis_now()+(success?(quiet?10000:2000):(2000U<<failures));
+    schedule.finish(success,quiet,millis_now());
     auto count=snapshot.rows.size();
     post(std::move(snapshot));
     if (!report) return {};

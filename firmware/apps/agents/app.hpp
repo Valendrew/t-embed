@@ -21,16 +21,35 @@ struct Snapshot {
     std::vector<Session> rows;
     uint64_t expires=0;
 };
+// Written by the network task only.
+struct Schedule {
+    uint64_t next=0;
+    unsigned failures=0;
+    void finish(bool success,bool quiet,uint64_t now) {
+        failures=success?0:std::min(4U,failures+1);
+        next=now+(success?(quiet?10000:2000):(2000U<<failures));
+    }
+};
 struct Monitor {
     Snapshot data;
+    bool missed=false; // The latest read failed. Rows stay valid until they expire.
     View view=View::Face;
     int index=0;
     Feed status(bool online,uint64_t now) const {
         if (data.feed==Feed::Unpaired) return Feed::Unpaired;
         if (!online) return Feed::Unreachable;
-        return data.feed==Feed::Online && now>=data.expires?Feed::Stale:data.feed;
+        if (data.feed!=Feed::Online || now<data.expires) return data.feed;
+        return missed?Feed::Unreachable:Feed::Stale;
+    }
+    // Do not greet the user with a failure from the last visit.
+    void open(uint64_t now) {
+        if (data.feed==Feed::Unreachable || (data.feed==Feed::Online && now>=data.expires))
+            update({Feed::Connecting,{},0});
+        missed=false;
     }
     void update(Snapshot next) {
+        missed=next.feed==Feed::Unreachable;
+        if (missed && data.feed==Feed::Online) return;
         auto id=data.rows.empty()?std::string{}:data.rows[index].id;
         data=std::move(next);
         index=0;
