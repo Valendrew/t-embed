@@ -10,19 +10,17 @@ esac
 logs=build/deploy
 mkdir -p "$logs"
 rm -f "$logs"/*.log
-errors='error:|CMake Error|undefined reference|^(FAIL|ERROR|FAILED):|^Traceback|Assertion|fatal|failed:'
+progress='^\[[0-9]+/[0-9]+\] |^Writing at 0x'
 
 step() {
-    local name=$1 log=$logs/$1.log found
+    local name=$1 log=$logs/$1.log
     shift
     if "$@" >"$log" 2>&1; then
         echo "OK   $name"
         return
     fi
-    echo "FAIL $name (full output: $log)"
-    # Show the first reported errors; fall back to the end if none are recognised.
-    found=$(grep -nE -m 3 -A 12 "$errors" "$log" | cut -c1-300 | head -n 40 || true)
-    if [[ -n $found ]]; then echo "$found"; else tail -n 30 "$log" | cut -c1-300; fi
+    echo "FAIL $name (progress lines hidden; full output: $log)"
+    grep -vE "$progress" "$log" || true
     exit 1
 }
 writes_verified() {
