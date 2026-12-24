@@ -22,8 +22,6 @@ firmware/sdkconfig*
 !firmware/sdkconfig.defaults
 
 # Local workspace
-/AGENTS.md
-/CLAUDE.md
 /.codex/
 /.githooks/
 /private/
