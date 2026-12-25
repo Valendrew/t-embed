@@ -16,7 +16,7 @@ inline bool online() { return linkState==Link::Online; }
 class Wifi {
     std::atomic<bool> stopped{true};
     uint64_t nextConnect=0, nextSignal=0;
-    bool clockStarted=false, usbPowered=false;
+    bool clockStarted=false, fullPower=false;
     static void event(void* arg,esp_event_base_t base,int32_t id,void* data) {
         auto& self=*static_cast<Wifi*>(arg);
         if (base==IP_EVENT) {
@@ -66,13 +66,14 @@ public:
             return false;
         }
         stopped=false;
-        usbPowered=false;
+        fullPower=false;
         nextConnect=0;
         return true;
     }
-    void service(bool plugged) {
-        if (plugged!=usbPowered && esp_wifi_set_ps(plugged?WIFI_PS_NONE:WIFI_PS_MIN_MODEM)==ESP_OK)
-            usbPowered=plugged;
+    // Power saving makes larger Spotify replies time out, so use it only while asleep.
+    void service(bool awake) {
+        if (awake!=fullPower && esp_wifi_set_ps(awake?WIFI_PS_NONE:WIFI_PS_MIN_MODEM)==ESP_OK)
+            fullPower=awake;
         auto now=millis_now();
         if (online()) {
             nextConnect=0;

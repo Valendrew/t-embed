@@ -666,7 +666,7 @@ void network(void*) {
     const Page pages[]={Page::Devices,Page::Playlists,Page::Liked,Page::History};
     for (;;) {
         char c;
-        wifi.service(usb_serial_jtag_is_connected() && !sleeping);
+        wifi.service(!sleeping);
         if (apiClient && millis_now()-lastUse>timing::keepAlive) closeApi();
         while (usb_serial_jtag_read_bytes(&c,1,0)==1) {
             if (c=='\n') {
