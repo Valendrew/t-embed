@@ -52,6 +52,14 @@ The board stores Wi-Fi credentials and the refresh token in unencrypted NVS. Use
 
 - `python3 tools/board.py library` checks device and library access and thumbnail decoding without starting playback.
 - `python3 tools/board.py queue` reads the queue twice, first with a fresh connection and then allowing reuse. It does not change playback.
-- `python3 tools/board.py logs` reads the most recent 768 events from RAM. Capture logs before resetting the board. Battery events show charge percentage and millivolts.
+- `python3 tools/board.py logs` reads the most recent 2048 events from RAM. Capture logs before resetting the board or leaving it untouched on battery for two hours: a reset and deep sleep both clear them. Battery events show charge percentage and millivolts.
+- `python3 tools/board.py sleep` shows how the last light and deep sleeps went: time asleep, wake-ups by cause, what ended them and the battery before and after. The report survives deep sleep and a USB reset. Lock and mode totals start again at each boot.
+- `python3 tools/board.py sleep-test` runs both modes with the board plugged in, 20 seconds of light sleep and 10 of deep sleep, then prints the report. USB disconnects and the board restarts during the test.
+
+### Sleep
+
+On battery, the board light sleeps while the screen is off. Wi-Fi stays connected, and frequent short Wi-Fi wake-ups are normal. After two hours without input it goes into deep sleep, which turns Wi-Fi off. Turning or pressing the dial or pressing the button wakes it, and that first gesture does nothing else. From deep sleep the board restarts, so Spotify takes about 5–6 seconds. The board never sleeps with the timeout set to Off or while connected to a computer. It cannot notice a USB cable during deep sleep, so turn the dial after plugging in.
+
+### Request events
 
 For Spotify API calls, the event before the request result shows the connection (`fresh`, `reused` or `reconnected`), milliseconds to the first response header (−1 if absent), and body bytes received. A `socket` event records the socket error and ESP-IDF error on failure. A `retry-get` event marks the single automatic retry on a new connection. Playback commands are never replayed.

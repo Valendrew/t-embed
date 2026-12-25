@@ -8,6 +8,7 @@
 #include "esp_pm.h"
 #include "esp_system.h"
 #include "screen.hpp"
+#include "../system/power.hpp"
 #include "driver/gpio.h"
 #include "driver/pulse_cnt.h"
 #include "driver/spi_master.h"
@@ -80,7 +81,7 @@ void display() {
     output(GPIO_NUM_21, 1);
 }
 
-i2c_master_dev_handle_t gauge;
+i2c_master_dev_handle_t gauge, charger;
 void initGauge() {
     i2c_master_bus_config_t bus{};
     bus.i2c_port=I2C_NUM_0;
@@ -95,6 +96,8 @@ void initGauge() {
     dev.device_address=0x55;
     dev.scl_speed_hz=100000;
     i2c_master_bus_add_device(handle,&dev,&gauge);
+    dev.device_address=0x6b;
+    i2c_master_bus_add_device(handle,&dev,&charger);
 }
 // BQ27220 standard commands, little-endian words (TI SLUUBD4A, table 2-1).
 int gaugeWord(uint8_t reg,int maximum) {
@@ -105,6 +108,12 @@ int gaugeWord(uint8_t reg,int maximum) {
 }
 int battery() { return gaugeWord(0x2c,100); }
 int batteryMillivolts() { return gaugeWord(0x08,6000); }
+// BQ25896 register 0x0B, bit 2: external power is good.
+int externalPower() {
+    uint8_t reg=0x0b, status=0;
+    if (!charger || i2c_master_transmit_receive(charger,&reg,1,&status,1,30)!=ESP_OK) return -1;
+    return status>>2&1;
+}
 
 struct Key {
     gpio_num_t pin;
@@ -126,6 +135,23 @@ bool saveTimeout(uint8_t n) {
 }
 
 pcnt_unit_handle_t encoder;
+int consumed=0;
+bool realign=false;
+int restA=1, restB=1;
+void startEncoder() {
+    ESP_ERROR_CHECK(pcnt_unit_enable(encoder));
+    ESP_ERROR_CHECK(pcnt_unit_clear_count(encoder));
+    ESP_ERROR_CHECK(pcnt_unit_start(encoder));
+    consumed=0;
+}
+// The enabled counter holds a power lock that blocks light sleep.
+void stopEncoder() {
+    restA=gpio_get_level(GPIO_NUM_4);
+    restB=gpio_get_level(GPIO_NUM_5);
+    ESP_ERROR_CHECK(pcnt_unit_stop(encoder));
+    ESP_ERROR_CHECK(pcnt_unit_disable(encoder));
+    realign=true;
+}
 void initEncoder() {
     pcnt_unit_config_t config{};
     config.high_limit=30000;
@@ -149,14 +175,19 @@ void initEncoder() {
         ESP_ERROR_CHECK(pcnt_channel_set_level_action(channel,PCNT_CHANNEL_LEVEL_ACTION_INVERSE,
                                                        PCNT_CHANNEL_LEVEL_ACTION_KEEP));
     }
-    ESP_ERROR_CHECK(pcnt_unit_enable(encoder));
-    ESP_ERROR_CHECK(pcnt_unit_clear_count(encoder));
-    ESP_ERROR_CHECK(pcnt_unit_start(encoder));
+    startEncoder();
 }
-int rotation() {
-    static int consumed=0;
+int rotation(uint64_t now) {
+    static int last=0;
+    static uint64_t moved=0;
     int count=0;
     ESP_ERROR_CHECK(pcnt_unit_get_count(encoder,&count));
+    if (count!=last) { last=count; moved=now; }
+    // The turn that wakes the board loses edges. Count from the detent where the dial settles.
+    if (realign && now-moved>=100 && gpio_get_level(GPIO_NUM_4)==restA && gpio_get_level(GPIO_NUM_5)==restB) {
+        consumed=count;
+        realign=false;
+    }
     int steps=(count-consumed)/4;
     consumed+=4*steps;
     return steps;
@@ -164,6 +195,7 @@ int rotation() {
 }
 
 extern "C" void app_main() {
+    bool woken=dial::power::begin();
     traceEvent("boot",esp_reset_reason());
     esp_pm_config_t pm{};
     pm.max_freq_mhz=CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
@@ -177,6 +209,7 @@ extern "C" void app_main() {
     }
     initEncoder();
     initGauge();
+    dial::power::ready({[] { return dial::power::Battery{battery(),batteryMillivolts()}; },externalPower});
     images=xQueueCreate(3,sizeof(dial::Row*));
     imagesFailed=xQueueCreate(1,sizeof(std::string*));
     covers=xQueueCreate(1,sizeof(dial::Cover*));
@@ -195,9 +228,11 @@ extern "C" void app_main() {
     Key knob{GPIO_NUM_0}, button{GPIO_NUM_6};
     setenv("TZ","CET-1CEST,M3.5.0,M10.5.0/3",1);
     tzset();
-    xTaskCreate(network,"spotify",20480,nullptr,4,nullptr);
+    xTaskCreate(network,"spotify",20480,nullptr,4,&networkTask);
     uint64_t redraw=0, gaugeAt=0;
     shell.lastInput=millis_now();
+    shell.asleep=woken;
+    bool testing=false;
     while (true) {
         auto now=millis_now();
         dial::Player* player;
@@ -219,11 +254,21 @@ extern "C" void app_main() {
         if (xQueueReceive(metadataResults,&metadata,0)) {
             app.metadata(*metadata); delete metadata; fetching=false; if (shell.visible()) redraw=0;
         }
-        int turn=rotation();
+        int turn=rotation(now);
         bool knobDown=knob.read(now), buttonDown=button.read(now);
+        if (woken) {
+            // The gesture that wakes the board does nothing else, so let its press settle first.
+            vTaskDelay(pdMS_TO_TICKS(dial::timing::debounce+3));
+            now=millis_now();
+            knobDown=knob.read(now);
+            buttonDown=button.read(now);
+            turn=1;
+            woken=false;
+        }
         bool changed=turn || knobDown!=shell.dial.down || buttonDown!=shell.side.down;
         auto previous=shell.screen;
         shell.input(turn,knobDown,buttonDown,now,usb_serial_jtag_is_connected());
+        if (dial::power::testRequested()) shell.asleep=testing=true;
         if (changed || previous!=shell.screen) redraw=0;
         artworkView=app.artworkView;
         hidden=!shell.visible();
@@ -250,7 +295,15 @@ extern "C" void app_main() {
                 output(GPIO_NUM_21,0);
                 ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel,false));
                 ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(handle,0x10,nullptr,0)); // ST7789 SLPIN
+                stopEncoder();
+                auto end=dial::power::nap(shell.lastInput,testing);
+                if (end==dial::power::End::Timeout || end==dial::power::End::Test) dial::power::deepSleep(testing);
+                startEncoder();
+                testing=false;
+                woken=true;
+                continue;
             } else {
+                xTaskNotifyGive(networkTask);
                 ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(handle,0x11,nullptr,0)); // SLPOUT
                 vTaskDelay(pdMS_TO_TICKS(120));
                 ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel,true));
@@ -291,6 +344,6 @@ extern "C" void app_main() {
             redraw=now+200;
         }
         if (!shell.asleep) lv_timer_handler();
-        vTaskDelay(pdMS_TO_TICKS(shell.asleep?20:2));
+        vTaskDelay(pdMS_TO_TICKS(2));
     }
 }

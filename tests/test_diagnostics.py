@@ -43,6 +43,26 @@ class Diagnostics(unittest.TestCase):
         with redirect_stdout(io.StringIO()), self.assertRaisesRegex(SystemExit, "Relay request failed"):
             self.bridge.memory(port)
 
+    def test_sleep_report(self):
+        port = Mock()
+        port.readline.side_effect = [
+            b"REMOTE private-example", b"SLEEP light private-example",
+            b"SLEEP light 3 20000 19000 200 190 8 1 1 1 16 80 3900 79 3890",
+            b"SLEEP deep 2 1 600 3 8 113 1 79 3890 78 3880",
+            b"SLEEP lock pcnt_0_0        APB_FREQ_MAX    0      1         1              500             5  %",
+            b"SLEEP lock SLEEP     80 M         19000       95 %",
+            b"SLEEP lock private-example!", b"SLEEP END"]
+        with redirect_stdout(io.StringIO()) as out:
+            self.bridge.sleep_report(port)
+        text = out.getvalue()
+        self.assertIn("asleep 19.0 of 20.0 s (95.0%), ended by dial or button", text)
+        self.assertIn("Deep sleeps: 2, ended unexpectedly: 1", text)
+        self.assertIn("Can wake it: dial press, dial turn, button. Woke it: dial press", text)
+        self.assertIn("pcnt_0_0", text)
+        self.assertIn("80 M", text)
+        self.assertNotIn("private-example", text)
+        port.write.assert_called_once_with(b"\nSLEEP\n")
+
     def test_log_reader(self):
         port = Mock()
         port.readline.side_effect = [

@@ -6,6 +6,7 @@
 #include "esp_http_client.h"
 #include "esp_heap_caps.h"
 #include "../../system/wifi.hpp"
+#include "../../system/power.hpp"
 #include "esp_system.h"
 #include "nvs_flash.h"
 #include "cJSON.h"
@@ -66,7 +67,8 @@ template<class T> void post(QueueHandle_t queue,const T& value) {
 }
 bool usb(const string& s) {
     for (size_t pos=0;pos<s.size();) {
-        int n=usb_serial_jtag_write_bytes(s.data()+pos,s.size()-pos,pdMS_TO_TICKS(40));
+        // The driver rejects a write larger than its 1024-byte buffer.
+        int n=usb_serial_jtag_write_bytes(s.data()+pos,std::min<size_t>(s.size()-pos,512),pdMS_TO_TICKS(40));
         if (n<=0) return false;
         pos+=n;
     }
@@ -664,7 +666,7 @@ void network(void*) {
     const Page pages[]={Page::Devices,Page::Playlists,Page::Liked,Page::History};
     for (;;) {
         char c;
-        wifi.service(usb_serial_jtag_is_connected());
+        wifi.service(usb_serial_jtag_is_connected() && !sleeping);
         if (apiClient && millis_now()-lastUse>timing::keepAlive) closeApi();
         while (usb_serial_jtag_read_bytes(&c,1,0)==1) {
             if (c=='\n') {
@@ -686,6 +688,8 @@ void network(void*) {
                 if (command=="LOG") dumpEvents();
                 if (command=="RELAY") usb(online()?agents::check():"RELAY 0 0 0 0 0\n");
                 if (command=="MEMORY") usb(memory());
+                if (command=="SLEEP") usb(power::report());
+                if (command=="NAP") { usb("NAP OK\n"); power::requestTest(); }
                 if (command=="STATUS") publish(player.issue);
                 command.clear();
             } else if (command.size()<1032) command+=c;
@@ -718,6 +722,15 @@ void network(void*) {
         if (!job && !verifying && !check) {
             auto result=agents::service(seen,online() && time(nullptr)>=1700000000 && !sleeping);
             if (!result.empty()) usb(result);
+        }
+        if (sleeping && !job && !verifying && !check) {
+            closeApi();
+            // Wait for the main task. The timeout only retries lost Wi-Fi.
+            while (sleeping) {
+                wifi.service(false);
+                ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(timing::asleepReconnect));
+            }
+            continue;
         }
         auto now=millis_now();
         bool blocked=now<quotaUntil || now<authRetryAt;

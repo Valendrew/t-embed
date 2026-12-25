@@ -95,7 +95,7 @@ def docker(device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["login", "check", "identify", "flash", "setup", "wifi", "agents", "status", "library", "queue", "memory", "logs"])
+    parser.add_argument("action", choices=["login", "check", "identify", "flash", "setup", "wifi", "agents", "status", "library", "queue", "memory", "sleep", "sleep-test", "logs"])
     parser.add_argument("--favorite", nargs=2, action="append", metavar=("NAME","PLAYLIST_URL"))
     args = parser.parse_args()
     if args.action == "login":
@@ -127,6 +127,12 @@ def main():
             packet = wifi_packet()
         subprocess.run(docker(device) + ["-v", f"{ROOT}/tools/board_serial.py:/usb.py:ro",
                        IMAGE, "python", "/usb.py", args.action], input=packet, check=True)
+        if args.action == "sleep-test":
+            # Light sleep for 20 s, then deep sleep for 10 s. USB drops out until the restart.
+            print("Sleep test started. Reading the result in 45 seconds.", flush=True)
+            time.sleep(45)
+            subprocess.run(docker(port()) + ["-v", f"{ROOT}/tools/board_serial.py:/usb.py:ro",
+                           IMAGE, "python", "/usb.py", "sleep"], check=True)
         if args.action == "setup":
             STAGED.unlink(missing_ok=True)
 

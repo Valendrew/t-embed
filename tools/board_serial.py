@@ -46,6 +46,64 @@ def memory(port):
         sys.exit("Relay request failed (0 means unpaired or offline)")
 
 
+def controls(mask):
+    names = {0: "dial press", 4: "dial turn", 5: "dial turn", 6: "button"}
+    return ", ".join(dict.fromkeys(name for pin, name in names.items() if mask >> pin & 1)) or "none"
+
+
+def sleep_report(port):
+    """Print what the last light and deep sleeps did. Only fixed labels and numbers."""
+    port.reset_input_buffer()
+    port.write(b"\nSLEEP\n")
+    end = time.monotonic() + 30
+    counts = {b"light": 14, b"deep": 11}
+    seen = set()
+    while time.monotonic() < end:
+        line = port.readline().strip()
+        if line == b"SLEEP END" and seen == set(counts):
+            return
+        fields = line.split()
+        if fields[:2] == [b"SLEEP", b"lock"]:
+            # Lock name, type and totals, or a power mode and its share of the time.
+            if re.fullmatch(rb"SLEEP lock [\w@ -]+ [\d ]+%", line) or \
+                    re.fullmatch(rb"SLEEP lock \w+ +\d+ *M +\d+ +\d+ *%", line):
+                print("  " + line[11:].decode())
+            continue
+        if len(fields) < 2 or fields[0] != b"SLEEP" or fields[1] not in counts or \
+                len(fields) != counts[fields[1]] + 2 or \
+                not all(re.fullmatch(rb"-?[0-9]+", value) for value in fields[2:]):
+            continue
+        seen.add(fields[1])
+        v = [int(value) for value in fields[2:]]
+        if fields[1] == b"light":
+            ends = ("none yet", "dial or button", "charger", "long idle", "self-test")
+            print(f"Light sleeps: {v[0]}")
+            if v[0]:
+                print(f"  Last one: asleep {v[2] / 1000:.1f} of {v[1] / 1000:.1f} s "
+                      f"({100 * v[2] / max(v[1], 1):.1f}%), ended by {ends[v[8]] if 0 <= v[8] < 5 else 'unknown'}")
+                print(f"  Wake-ups: {v[3]} (Wi-Fi {v[4]}, timer {v[5]}, controls {v[6]}, other {v[7]})")
+                print(f"  Battery: {v[10]}% {v[11]} mV before, {v[12]}% {v[13]} mV after")
+        else:
+            print(f"Deep sleeps: {v[0]}, ended unexpectedly: {v[1]}")
+            if v[0]:
+                causes = {3: "dial or button", 4: "timer"}
+                print(f"  Last one: {v[2]} s, ended by {causes.get(v[3], f'cause {v[3]}')}, reset reason {v[4]}")
+                print(f"  Can wake it: {controls(v[5])}. Woke it: {controls(v[6])}")
+                print(f"  Battery: {v[7]}% {v[8]} mV before, {v[9]}% {v[10]} mV after")
+            print("Power locks and modes since boot:")
+    sys.exit("USB sleep report timed out")
+
+
+def sleep_test(port):
+    port.reset_input_buffer()
+    port.write(b"\nNAP\n")
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        if port.readline().strip() == b"NAP OK":
+            return
+    sys.exit("The board did not start the sleep test")
+
+
 def queue_check(port):
     """Compare two read-only requests without printing playback data."""
     port.reset_input_buffer()
@@ -187,6 +245,10 @@ if __name__ == "__main__":
             logs(port)
         elif sys.argv[1] == "memory":
             memory(port)
+        elif sys.argv[1] == "sleep":
+            sleep_report(port)
+        elif sys.argv[1] == "sleep-test":
+            sleep_test(port)
         elif sys.argv[1] == "queue":
             queue_check(port)
         elif sys.argv[1] == "library":
